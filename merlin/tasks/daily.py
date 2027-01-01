@@ -33,7 +33,7 @@ def recover_exit(control):
     if reset:
         reset()
     try:
-        vision = Recognizer(ROOT, ROOT.parent / "templates")
+        vision = getattr(type(device), "recognizer", Recognizer)(ROOT, ROOT.parent / "templates")
         previous = None
         epoch = control.epoch
         end=time.monotonic()+10
@@ -249,8 +249,8 @@ class DailyTask:
 
 def run_task(task, settings, serial, control):
     log = control.log
-    vision = Recognizer(ROOT, ROOT.parent / "templates")
     device = for_task(control, settings["adb"], serial)
+    vision = getattr(type(device), "recognizer", Recognizer)(ROOT, ROOT.parent / "templates")
     halo = getattr(control, "halo_setup", None)
     deadline = time.monotonic() + task.initial_timeout
     portrait_deadline = time.monotonic() + task.portrait_wait
@@ -268,6 +268,8 @@ def run_task(task, settings, serial, control):
         epoch = control.epoch
         try:
             frame = device.read(vision)
+            if frame is None:
+                continue
         except LandscapeError:
             if time.monotonic() >= portrait_deadline:
                 raise
@@ -290,6 +292,7 @@ def run_task(task, settings, serial, control):
                 control.stopped.wait(.12)
                 continue
         obs = task.navigator.observe(vision, frame)
+        device.diagnose(obs, frame)
         if not control.submit(epoch):
             continue
         now = time.monotonic()
@@ -323,11 +326,15 @@ def run_task(task, settings, serial, control):
         label = "请求关闭自动挑战" if action == AUTO_LABEL else action
         if obs.dismiss_hint:
             label = obs.dismiss_hint.name
-        log(f"{scene} · {label}" + task.navigator.retry_note(obs, action))
+        gesture_label = (f"{scene} · {label}" + task.navigator.retry_note(obs, action))
         if swipe:
-            device.swipe(*swipe)
+            if not device.swipe(*swipe, label=gesture_label):
+                continue
         else:
-            device.tap(hit.box)
+            if not device.tap(hit.box, label=gesture_label):
+                continue
+        if not hasattr(device, "bridge"):
+            log(gesture_label)
         actions += 1
         task.submitted(obs, action, frame, time.monotonic())
         deadline = time.monotonic() + task.timeout_after(action)

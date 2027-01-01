@@ -50,6 +50,27 @@ class FreshTest(unittest.TestCase):
     def tap(self):
         return self.dev.tap(self.box, label="好友列表 · 退出")
 
+    def test_flip_rechecks_even_fast_frames_and_ignores_card_changes(self):
+        self.image[1190:1277,160:560] = (75,165,85)
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.image[480:650,260:400] = 230
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.bridge.frameAge.side_effect = [25, 50]
+        self.assertTrue(self.dev.tap((335,1112,44,8), label="任务-翻翻乐 · 翻牌"))
+        self.bridge.refreshFrame.assert_called_once_with(7)
+        self.bridge.gesture.assert_called_once()
+
+    def test_flip_rejects_event_replacing_button(self):
+        self.image[1190:1277,160:560] = (75,165,85)
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.image[1190:1277,160:560] = (229,234,237)
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.bridge.frameAge.side_effect = [25, 50]
+        self.assertFalse(self.dev.tap((335,1112,44,8), label="任务-翻翻乐 · 翻牌"))
+        self.bridge.gesture.assert_not_called()
+
     def test_free_price_changes_before_fast_tap(self):
         self.image[160 + 983, 632] = 0
         self.bridge.refreshFrame.return_value = encode(self.image)

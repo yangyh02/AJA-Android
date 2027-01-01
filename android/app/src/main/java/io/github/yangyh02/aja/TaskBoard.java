@@ -110,58 +110,86 @@ final class TaskBoard {
         prefs.edit().putBoolean("rosterIntroSeen", true).apply();
     }
 
-    private final Button[] selectors = new Button[4];
-    private final TextView[] summaries = new TextView[4];
+    private final Button[] taskSelectors = new Button[KEYS.length];
+    private Button dailySelector;
+    private TextView dailySummary;
 
     private void buildGroups(LinearLayout page) {
         LinearLayout box = ui.card(page, CREAM);
         ui.text(box, "选择任务", 17, INK, true);
-        for (int i=0; i<GROUPS.length; i++) {
-            final int group=i;
-            LinearLayout line=row(box);
-            LinearLayout block=new LinearLayout(ui);
-            block.setOrientation(LinearLayout.VERTICAL);
-            line.addView(block,new LinearLayout.LayoutParams(0,-2,1));
-            ui.text(block,GROUPS[i],16,INK,true);
-            summaries[i]=ui.text(block,"",12,MUTED,false);
-            if (group<2) {
-                Button edit=link(line,"自选 ›", v -> editGroup(group));
-                edit.setContentDescription("自选"+GROUPS[group]+"任务");
-                options.add(edit);
-                block.setOnClickListener(v -> editGroup(group));
-            }
-            selectors[i]=link(line,"加入",v -> {
-                if (locked) return;
-                boolean[] checked=new boolean[ITEMS[group].length];
-                java.util.Arrays.fill(checked,QueueCatalog.count(jobs,group)<checked.length);
-                QueueCatalog.apply(jobs,group,checked);
-                redraw();
-            });
-            options.add(selectors[i]);
-            if (i<3) {
-                View divider=new View(ui);
-                divider.setBackgroundColor(0x30a67b49);
-                box.addView(divider,new LinearLayout.LayoutParams(-1,ui.dp(1)));
-            }
+        LinearLayout daily = row(box);
+        LinearLayout block = groupTitle(daily, DAILY);
+        dailySummary = ui.text(block, "", 12, MUTED, false);
+        Button edit = link(daily, "自选 ›", v -> editDaily());
+        edit.setContentDescription("自选日常任务");
+        options.add(edit);
+        block.setOnClickListener(v -> editDaily());
+        dailySelector = link(daily, "全选", v -> {
+            if (locked) return;
+            boolean[] checked = new boolean[ITEMS[DAILY].length];
+            java.util.Arrays.fill(checked, QueueCatalog.count(jobs, DAILY) < checked.length);
+            QueueCatalog.applyDaily(jobs, checked);
+            redraw();
+        });
+        options.add(dailySelector);
+
+        divider(box);
+        ui.text(box, GROUPS[WEEKLY], 16, INK, true);
+        for (int id : ITEMS[WEEKLY]) {
+            LinearLayout line = row(box);
+            line.setPadding(ui.dp(14), 0, 0, 0);
+            label(line, NAMES[id], 15);
+            taskButton(line, id);
         }
+        divider(box);
+        LinearLayout push = row(box);
+        ui.text(groupTitle(push, PUSH), "幻灵优先，循环推进", 12, MUTED, false);
+        taskButton(push, ITEMS[PUSH][0]);
+        divider(box);
+        LinearLayout scan = row(box);
+        ui.text(groupTitle(scan, ROSTER), "扫描英雄厅堂，更新仓库", 12, MUTED, false);
+        taskButton(scan, ITEMS[ROSTER][0]);
         ui.text(box,"角色仓库可在「任务设置」里修改。",13,MUTED,false);
     }
 
-    private void editGroup(int group) {
+    private LinearLayout groupTitle(LinearLayout line, int group) {
+        LinearLayout block = new LinearLayout(ui);
+        block.setOrientation(LinearLayout.VERTICAL);
+        line.addView(block, new LinearLayout.LayoutParams(0, -2, 1));
+        ui.text(block, GROUPS[group], 16, INK, true);
+        return block;
+    }
+
+    private void divider(LinearLayout box) {
+        View divider = new View(ui);
+        divider.setBackgroundColor(0x30a67b49);
+        box.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+    }
+
+    private void taskButton(LinearLayout line, int id) {
+        taskSelectors[id] = link(line, "加入", v -> {
+            if (locked) return;
+            QueueCatalog.toggleItem(jobs, id);
+            redraw();
+        });
+        options.add(taskSelectors[id]);
+    }
+
+    private void editDaily() {
         if (locked) return;
-        int[] ids=ITEMS[group];
+        int[] ids=ITEMS[DAILY];
         boolean[] selected=new boolean[ids.length];
         String[] names=new String[ids.length];
         for(int i=0;i<ids.length;i++){
             names[i]=NAMES[ids[i]];
             selected[i]=jobs.contains(ids[i]);
         }
-        new AlertDialog.Builder(ui).setTitle("自选"+GROUPS[group]+"任务")
+        new AlertDialog.Builder(ui).setTitle("自选日常任务")
             .setMultiChoiceItems(names,selected,(d,i,on)->selected[i]=on)
             .setNegativeButton("取消",null)
             .setPositiveButton("保存",(d,w)->{
                 if (locked) return;
-                QueueCatalog.apply(jobs,group,selected);
+                QueueCatalog.applyDaily(jobs,selected);
                 redraw();
             }).show();
     }
@@ -208,13 +236,21 @@ final class TaskBoard {
     private void redraw() {
         entries.removeAllViews();
         count.setText("执行顺序    " + jobs.size());
-        for (int i=0;i<GROUPS.length;i++){
-            int n=QueueCatalog.count(jobs,i);
-            boolean all=n==ITEMS[i].length;
-            summaries[i].setText(i==2 ? "幻灵优先，循环推进" : i==3 ? "扫描英雄厅堂，更新仓库" :
-                    (n==0 ? (i==0 ? "好友、邮件等 10 项" : "翻翻乐、迷梦追猎") : "已选 "+n+" / "+ITEMS[i].length+" 项"));
-            selectors[i].setText(all?"移除":i<2?"全选":"加入");
-            selectors[i].setTextColor(all?ACCENT:GREEN);
+        int n = QueueCatalog.count(jobs, DAILY);
+        boolean all = n == ITEMS[DAILY].length;
+        dailySummary.setText(n == 0 ? "好友、邮件等 " + ITEMS[DAILY].length + " 项"
+                : "已选 " + n + " / " + ITEMS[DAILY].length + " 项");
+        dailySelector.setText(all ? "移除" : "全选");
+        dailySelector.setContentDescription(all ? "移除全部日常任务" : "全选日常任务");
+        dailySelector.setTextColor(all ? ACCENT : GREEN);
+        for (int id = 0; id < taskSelectors.length; id++) {
+            Button select = taskSelectors[id];
+            if (select == null) continue;
+            boolean included = jobs.contains(id);
+            String action = included ? "移除" : "加入";
+            select.setText(action);
+            select.setContentDescription(action + NAMES[id]);
+            select.setTextColor(included ? ACCENT : GREEN);
         }
         clear.setEnabled(!jobs.isEmpty());
         clear.setAlpha(jobs.isEmpty() ? .4f : 1);

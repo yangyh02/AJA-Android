@@ -25,19 +25,38 @@ public class QueueCatalogTest {
         expect(jobs,7);
         boolean[] daily=new boolean[10];
         Arrays.fill(daily,true);
-        QueueCatalog.apply(jobs,0,daily);
-        QueueCatalog.apply(jobs,0,daily);
+        QueueCatalog.applyDaily(jobs,daily);
+        QueueCatalog.applyDaily(jobs,daily);
         expect(jobs,1,0,9,6,2,5,4,10,12,13,7);
-        QueueCatalog.apply(jobs,1,new boolean[]{true,true});
-        QueueCatalog.apply(jobs,3,new boolean[]{true});
+        QueueCatalog.toggleItem(jobs,8);
+        expect(jobs,1,0,9,6,2,5,4,10,12,13,8,7);
+        QueueCatalog.toggleItem(jobs,11);
+        QueueCatalog.toggleItem(jobs,3);
         expect(jobs,1,0,9,6,2,5,4,10,12,13,8,11,3,7);
         Arrays.fill(daily,false);
         daily[1]=true;
-        QueueCatalog.apply(jobs,0,daily);
+        QueueCatalog.applyDaily(jobs,daily);
         expect(jobs,0,8,11,3,7);
         if (QueueCatalog.count(jobs,0)!=1) throw new AssertionError();
-        QueueCatalog.apply(jobs,1,new boolean[2]);
+        QueueCatalog.toggleItem(jobs,8);
+        expect(jobs,0,11,3,7);
+        QueueCatalog.toggleItem(jobs,11);
         expect(jobs,0,3,7);
+        if (!Arrays.equals(QueueCatalog.ITEMS[QueueCatalog.WEEKLY], new int[]{8,11}))
+            throw new AssertionError("weekly category");
+        ArrayList<Integer> weekly = QueueCatalog.restore("cycle");
+        QueueCatalog.toggleItem(weekly,11);
+        expect(weekly,11,7);
+        QueueCatalog.toggleItem(weekly,8);
+        expect(weekly,11,8,7);
+        QueueCatalog.toggleItem(weekly,11);
+        expect(weekly,8,7);
+        QueueCatalog.toggleItem(weekly,7);
+        expect(weekly,8);
+        QueueCatalog.toggleItem(weekly,8);
+        expect(weekly);
+        expect(QueueCatalog.onOpen("chase",day,day,false),11);
+        expect(QueueCatalog.onOpen("chase,flip,cycle",day,day,false),11,8,7);
         System.out.println("Queue catalog passed");
     }
 }

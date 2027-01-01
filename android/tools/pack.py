@@ -124,7 +124,7 @@ def pack_resources(out, root, model, version):
     print("Resource version", version, "scenes", len(scenes.namelist()), "full", len(full.namelist()))
 
 
-def package(out, root, model, version, task_version="20270101.6"):
+def package(out, root, model, version, task_version="20270101.7"):
     assets = out / "assets"
     chaquo = assets / "chaquopy"
     with ZipFile(chaquo / "app.imy", "w", ZIP_DEFLATED) as z:
@@ -153,27 +153,13 @@ def package(out, root, model, version, task_version="20270101.6"):
             z.write(root / file, file)
         for file in sorted((root / "merlin").glob("**/*.py")):
             rel = file.relative_to(root).as_posix()
-            if rel.startswith("merlin/ui/") or file.name == "device.py":
+            if rel.startswith("merlin/ui/") or file.name in {"device.py", "emulator.py"}:
                 continue
             src = file.read_text(encoding="utf8")
             if file.name in ("metric.py", "warehouse_rim.py"):
                 src = "\n".join(l for l in src.splitlines() if "data = np.frombuffer(" not in l) + "\n"
                 src = checked(src, "self.net = cv2.dnn.readNetFromONNX(data)",
                               "from onnxruntime import Net\n        self.net = Net(path)")
-            if rel in ("merlin/tasks/daily.py", "merlin/tasks/push.py"):
-                if file.name == "daily.py":
-                    src = checked(src, "frame = device.read(vision)",
-                                  "frame = device.read(vision)\n            if frame is None:\n                continue")
-                # Desktop logs intent before ADB. On Android, carry that label
-                # to the bridge so the log says whether dispatch was accepted.
-                push = file.name == "push.py"
-                prefix = '\n            f"{display_scene} · {action}' if push else 'f"{scene} · {label}'
-                src = checked(src, "log(" + prefix, "gesture_label = (" + prefix)
-                for call in ("device.swipe(*swipe)", "device.tap(hit.box)"):
-                    revert = "                vars(task).update(previous_state)\n" if push else ""
-                    src = checked(src, call, "if not " + call[:-1] + ", label=gesture_label):\n" + revert + "                continue")
-                observe = "obs = task.navigator.observe(vision, frame" + (", args.mode)" if file.name == "push.py" else ")")
-                src = checked(src, observe, observe + "\n        device.diagnose(obs, frame)")
             if file.name == "roster_data.py":
                 src = checked(src, 'Path(__file__).resolve().parents[1]', 'Path(__file__).resolve().parents[2]')
             ast.parse(src, feature_version=(3, 10))
@@ -208,7 +194,7 @@ if __name__ == "__main__":
     ap.add_argument("--root", type=Path, default=ANDROID.parent)
     ap.add_argument("--ocr-model", type=Path)
     ap.add_argument("--resource-version", default="20270101.6")
-    ap.add_argument("--task-version", default="20270101.6")
+    ap.add_argument("--task-version", default="20270101.7")
     ap.add_argument("--resources-only", action="store_true")
     ap.add_argument("--runtime-only", action="store_true")
     args = ap.parse_args()

@@ -14,10 +14,6 @@ from merlin.tasks import routine
 from recognition import Recognizer
 from phone_progress import QueueProgress
 
-# These two entries ship with the Android catalogue.
-scheduler.TASKS.update(idle_rewards="挂机奖励", daily_rewards="每日任务")
-scheduler.TITLES.update(scheduler.TASKS, arena="普通竞技场", flip="翻翻乐")
-
 scheduler.CONFIG = ROOT.parents[1] / "config/scheduler.json"
 
 
@@ -61,15 +57,6 @@ class MobileScheduler(scheduler.Scheduler):
             self.bridge.pauseForEvent()
             return
         return super().command(action, data)
-
-    def queue_event(self, event, index, mode):
-        if self.device.progress:
-            self.device.progress.event(event, index, mode)
-
-    def update_scene(self, scene):
-        super().update_scene(scene)
-        if self.device.progress:
-            self.device.progress.scene(self.scene)
 
     def log(self, message, kind="任务"):
         self.bridge.report(str(message))

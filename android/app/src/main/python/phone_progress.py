@@ -137,7 +137,10 @@ class QueueProgress:
         if frame is None or self.track is None:
             return
         try:
-            from stage_reader import read_stage_title, read_cleared
+            if __package__:
+                from .stage_reader import read_stage_title, read_cleared
+            else:
+                from stage_reader import read_stage_title, read_cleared
             if scene == WIN:
                 self.track.result(read_cleared(frame, scene))
             else:

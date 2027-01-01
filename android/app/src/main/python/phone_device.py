@@ -200,7 +200,8 @@ class AdbDevice:
         if age < 0:
             return False
         free_tap = label.startswith("挂机关卡 · 免费快速挂机")
-        if age >= RECHECK_MS or free_tap:
+        flip_tap = label.startswith("任务-翻翻乐 · 翻牌")
+        if age >= RECHECK_MS or free_tap or flip_tap:
             before = reference()
             if before is None:
                 return self._skip(label, "原画面已释放")
@@ -216,7 +217,14 @@ class AdbDevice:
             rgba = np.frombuffer(raw, np.uint8, offset=16).reshape(self.h, self.w, 4)
             # Use the exact previous mapping. Refitting here could hide a moved button.
             after = self.view.image(cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
-            if free_tap:
+            if flip_tap:
+                # Recheck the footer, even on fast devices. A card event can
+                # cover the board between scene recognition and dispatch.
+                unchanged = (before.shape == after.shape and before.shape[:2] == (1280,720)
+                             and cv2.mean(after[1030:1110,160:560])[1] >= 143
+                             and cv2.absdiff(before[1030:1117,240:480],after[1030:1117,240:480]).mean() < 9
+                             and cv2.absdiff(before[947:973,288:456],after[947:973,288:456]).mean() < 8)
+            elif free_tap:
                 # Keep the icon and the entire price row. Ignore sparks around the chest.
                 unchanged = before.shape == after.shape and before.shape[:2] == (1280,720) and cv2.norm(
                     before[973:996,585:660],after[973:996,585:660],cv2.NORM_INF) <= 12 and cv2.absdiff(

@@ -478,7 +478,7 @@ def run(args, settings, log=print, control=None):
         args.mode, levels, args.failures, settings.get("skip_manual", True)
     )
     yield_at = getattr(args, "yield_at", None)
-    vision = Recognizer(ROOT, BASE / "templates")
+    vision = getattr(type(device), "recognizer", Recognizer)(ROOT, BASE / "templates")
     if not vision.examples:
         raise ValueError("缺少场景识别资源，请将 AJA 完整包重新解压到新文件夹")
     matcher = LineupMatcher(vision.hero_matcher, log).load()
@@ -513,6 +513,7 @@ def run(args, settings, log=print, control=None):
         if frame is None:
             continue
         obs = task.navigator.observe(vision, frame, args.mode)
+        device.diagnose(obs, frame)
         if control and (
             epoch != control.epoch
             or control.paused.is_set()
@@ -608,18 +609,23 @@ def run(args, settings, log=print, control=None):
             raise RuntimeError("演示达到 12 步上限")
         control_name = f"（{hit.name}）" if hit and hit.name != action else ""
         retry = task.navigator.retry_note(obs, action)
-        log(
+        gesture_label = (
             f"{display_scene} · {action}{control_name}{retry}  连续失败 {task.failures}"
         )
         if not args.run:
+            log(gesture_label)
             return
         if hasattr(control, "submit") and not control.submit(epoch):
             vars(task).update(previous_state)
             continue
         if swipe:
-            device.swipe(*swipe)
+            if not device.swipe(*swipe, label=gesture_label):
+                vars(task).update(previous_state)
+                continue
         else:
-            device.tap(hit.box)
+            if not device.tap(hit.box, label=gesture_label):
+                vars(task).update(previous_state)
+                continue
         actions += 1
         task.submitted(obs, action)
         deadline = time.monotonic() + (60 if action == "开始游戏" or obs.scene == DISCONNECTED else 20)

@@ -5,7 +5,10 @@ import numpy as np
 from merlin.screen import HEIGHT, WIDTH
 from merlin.search import peak
 from merlin.warehouse_layout import BOXES, layout
-from phone_layout import RegisteredView
+if __package__:
+    from .phone_layout import RegisteredView
+else:
+    from phone_layout import RegisteredView
 
 
 def hall_view(frame):

@@ -19,6 +19,12 @@ public class GithubUpdatesTest {
     }
     static void check(boolean condition) { if (!condition) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
+        JSONArray upgrade = new JSONArray().put(release("v1.0.2","AJA-1.0.2.apk","AJA-1.0.2.apk.sha256"));
+        for (String current : Arrays.asList("1.0.0", "1.0.1")) {
+            GithubUpdates update = GithubUpdates.parse(upgrade.toString(),current,"20270101.6","20270101.6","0");
+            check(update.apk.version.equals("1.0.2") && update.packs.isEmpty());
+        }
+        check(GithubUpdates.parse(upgrade.toString(),"1.0.2","0","0","0").apk==null);
         JSONArray index = new JSONArray().put(release("v0.2.19-test","AJA-0.2.19-test.apk"))
                 .put(release("packs-v2","AJA-tasks-20270101.1.ajatask"))
                 .put(release("packs-v1","AJA-tasks-20270101.1.ajatask").put("draft",true));

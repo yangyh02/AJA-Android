@@ -249,7 +249,10 @@ def race_rows(frame, matches):
     # as the first one, and never tap the magnifying glass at its right edge.
     pixels = frame[:, 194:529].astype(np.int16)
     b,g,r = cv2.split(pixels)
-    white = (np.minimum(np.minimum(r,g),b) > 230).mean(axis=1) > .74
+    # The event fades in with the blue channel of each ivory row near
+    # 229. Require a neutral strip, brighter than the inter-row background.
+    white = ((np.minimum(np.minimum(r,g),b) > 219)
+             & (np.maximum(np.maximum(r,g),b) - np.minimum(np.minimum(r,g),b) < 24)).mean(axis=1) > .74
     mauve = ((r > 110) & (r < 213) & (r-g > 7) & (r-g < 42)
              & (abs(b-g) < 14)).mean(axis=1) > .70
     hits = {}

@@ -4,12 +4,18 @@ import cv2
 import weakref
 from dataclasses import replace
 
-from desktop_recognition import *  # Re-export the shared constants, readers and types.
-from desktop_recognition import Recognizer as DesktopRecognizer
+if __package__:  # Desktop imports the engine as a package.
+    from recognition import *
+    from recognition import Recognizer as DesktopRecognizer
+    from .phone_layout import content, landmarks, register
+    from .phone_hall import hall_view
+else:  # APK entry point, exported under the name recognition.
+    from desktop_recognition import *
+    from desktop_recognition import Recognizer as DesktopRecognizer
+    from phone_layout import content, landmarks, register
+    from phone_hall import hall_view
 from merlin.screen import HEIGHT, WIDTH, ScreenMapper, Viewport
 from merlin.search import Pyramid, intersect, nearby, peak
-from phone_layout import content, landmarks, register
-from phone_hall import hall_view
 
 
 FAIL = "战斗结束-失败"

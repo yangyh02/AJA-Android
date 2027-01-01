@@ -8,7 +8,7 @@ from merlin.device import ADB, AdbDevice
 from merlin.mumu import Bootstrap, Cancelled, running_serial
 from merlin.hunt_quota import HuntQuota, REVIEW_MINUTES, seconds_to_reset
 from merlin.tasks import arena, guild, push, roster_scan, routine
-from recognition import ARENA, FRONT, HUNT, TRIAL, MAIL, FRIENDS, FLIP, DREAM
+from recognition import ARENA, FRONT, HUNT, TRIAL, MAIL, FRIENDS, FLIP, DREAM, CHASE
 
 CONFIG = push.BASE / "config" / "scheduler.json"
 MODES = ("幻灵挑战", "普通挑战", "循环推图")
@@ -25,16 +25,21 @@ TASKS = {
     "trial": TRIAL,
     "flip": FLIP,
     "dream": DREAM,
-    "chase": "迷梦追猎",
+    "chase": CHASE,
     "wish": "愿望单",
+    "idle_rewards": "挂机奖励",
+    "daily_rewards": "每日任务",
 }
 GROUPS = {
-    "公会玩法": ("hunt", "front"),
+    "日常": (
+        "friends", "mail", "dream", "arena", "trial", "front", "hunt",
+        "wish", "idle_rewards", "daily_rewards",
+    ),
+    "周常": ("flip", "chase"),
     "推图": PUSH_KEYS,
-    "竞技场": ("arena",),
-    "角色管理": ("scan",),
-    "日常任务": ("mail", "friends", "trial", "flip", "dream", "chase", "wish"),
+    "角色识别": ("scan",),
 }
+DEFAULT_QUEUE = GROUPS["日常"] + GROUPS["推图"]
 TITLES = dict(TASKS, arena="普通竞技场", flip="翻翻乐")
 LEGACY = ("hunt", "front", "arena", "push")
 DEFAULT_TASKS = dict(
@@ -102,10 +107,22 @@ def task_names(settings):
     return [TASKS[key] for key in queue_keys(settings)]
 
 
+def game_day(timestamp=None):
+    """UTC midnight, matching the game and the Android queue editor."""
+    return int((time.time() if timestamp is None else timestamp) // 86400)
+
+
 def load_settings():
     legacy = push.BASE / "game_bot_config.json"
     if CONFIG.exists():
         saved = json.loads(CONFIG.read_text(encoding="utf8"))
+        # Migrate old profiles using their last edit time. Only a fresh launch
+        # resets the queue. Paused or running jobs can cross the day boundary.
+        saved_day = saved.pop("queue_utc_day", None)
+        if saved_day is None:
+            saved_day = game_day(CONFIG.stat().st_mtime)
+        if saved_day != game_day():
+            saved["queue"] = list(DEFAULT_QUEUE)
         return {**DEFAULT_TASKS, **saved}
     old = (
         json.loads(legacy.read_text(encoding="utf8")).get("push_settings", {})
@@ -114,8 +131,7 @@ def load_settings():
     )
     return dict(
         **DEFAULT_TASKS,
-        # Fresh installs start only the tasks explicitly added by the player.
-        queue=[],
+        queue=list(DEFAULT_QUEUE),
         mode=MODES[2],
         failures=old.get("retry_count", 2),
         skip_manual=old.get("skip_manual", True),
@@ -143,6 +159,8 @@ class Scheduler:
         self.hunt_quota = None
         self.device = None
         self.current_index = None
+        self.only_index = None
+        self.progress_summary = ""
         self.paused = threading.Event()
         self.stopped = threading.Event()
         self.epoch = 0
@@ -157,6 +175,11 @@ class Scheduler:
         with self.lock:
             self.logs.append((time.strftime("%H:%M:%S"), kind, message))
 
+    def run_keys(self):
+        """Keys in the current run; the editor still holds the full saved order."""
+        keys = queue_keys(self.settings)
+        return keys if self.only_index is None else [keys[self.only_index]]
+
     def snapshot(self):
         with self.lock:
             elapsed = time.monotonic() - self.started if self.started else self.elapsed
@@ -170,6 +193,7 @@ class Scheduler:
                 logs=list(self.logs),
                 settings=self.settings,
                 deferred=self.deferred,
+                progress_summary=self.progress_summary,
             )
 
     def save(self, data):
@@ -215,13 +239,19 @@ class Scheduler:
             raise ValueError("请检查悬赏等级和保留次数")
         CONFIG.parent.mkdir(exist_ok=True)
         temp = CONFIG.with_suffix(".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
+        saved = dict(data, queue_utc_day=game_day())
+        temp.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf8")
         temp.replace(CONFIG)
         self.settings = data
         self.serial = ""
 
-    def command(self, action, data=None):
+    def command(self, action, data=None, *, only_index=None):
         with self.lock:
+            if only_index is not None and (
+                action != "start" or type(only_index) is not int
+                or not 0 <= only_index < len(queue_keys(data))
+            ):
+                raise ValueError("请重新选择要运行的任务")
             if action == "clear":
                 self.logs.clear()
                 return
@@ -240,13 +270,18 @@ class Scheduler:
                 if not task_names(data):
                     raise ValueError("请至少选择一项任务")
                 self.deferred = ""
+                self.progress_summary = ""
                 self.paused.clear()
                 self.stopped.clear()
                 self.status = "运行中"
                 self.scene = self.mode = ""
                 self.current_index = None
+                # Single-task runs keep the original index for highlighting.
+                # The temporary selection never replaces the saved queue.
+                self.only_index = only_index
                 self.started = time.monotonic()
-                self.log("启动队列 · " + " → ".join(task_names(data)))
+                label = "启动队列" if only_index is None else "单独运行"
+                self.log(label + " · " + " → ".join(TITLES[key] for key in self.run_keys()))
                 threading.Thread(target=self.worker, daemon=True).start()
             elif action == "pause" and self.status == "运行中":
                 self.status = "暂停中"
@@ -276,9 +311,15 @@ class Scheduler:
     def update_scene(self, scene):
         with self.lock:
             self.scene = scene or "识别中"
+        progress = getattr(self.device, "progress", None)
+        if progress is not None:
+            progress.scene(self.scene)
 
     def queue_event(self, event, index, mode):
-        """Optional UI hook. Indices identify queue entries, even duplicate tasks."""
+        """Keep queue positions distinct, even when the same task appears twice."""
+        progress = getattr(self.device, "progress", None)
+        if progress is not None:
+            progress.event(event, 0 if self.only_index is not None else index, mode)
 
     @staticmethod
     def recoverable(exc):
@@ -305,9 +346,11 @@ class Scheduler:
         settings = self.settings
         # Expand the first pair in place. Only pushing repeats after the first pass.
         order = queue_keys(settings)
+        indices = range(len(order)) if self.only_index is None else (self.only_index,)
         jobs = deque()
         cycles = []
-        for index, key in enumerate(order):
+        for index in indices:
+            key = order[index]
             if key == "cycle":
                 pair = [(index, mode) for mode in MODES[:2]]
                 cycles.extend(pair)
@@ -318,7 +361,7 @@ class Scheduler:
         retry_at = None
         self.hunt_quota = (
             HuntQuota(CONFIG.with_name("hunt_daily.json"), serial)
-            if "hunt" in order
+            if any(order[i] == "hunt" for i in indices)
             else None
         )
         reset_at = None
@@ -357,16 +400,14 @@ class Scheduler:
             key = order[index]
             with self.lock:
                 self.current_index = index
-                self.mode = (
-                    "悬赏复查" if review else ("普通竞技场" if mode == ARENA else mode)
-                )
+                self.mode = "悬赏复查" if review else (mode if key == "cycle" else TITLES[key])
                 self.scene = ""
             self.queue_event("start", index, self.mode)
             self.log("进入" + self.mode)
             try:
                 if key == "scan":
                     roster_scan.run(settings, serial, self)
-                elif mode in (MAIL, FRIENDS, TRIAL, FLIP, DREAM, "迷梦追猎", "愿望单", "挂机奖励", "每日任务"):
+                elif mode in (MAIL, FRIENDS, TRIAL, FLIP, DREAM, CHASE, "愿望单", "挂机奖励", "每日任务"):
                     routine.run(mode, settings, serial, self)
                 elif mode == ARENA:
                     arena.run(settings, serial, self)
@@ -412,8 +453,8 @@ class Scheduler:
                         jobs = deque(job for job in jobs if job[1] not in outcome)
                         cycles = [job for job in cycles if job[1] not in outcome]
                         if not cycles:
-                            for position, job in enumerate(order):
-                                if job == "cycle" and position not in self.failures_by_index:
+                            for position in indices:
+                                if order[position] == "cycle" and position not in self.failures_by_index:
                                     self.queue_event("done", position, "推图")
                         continue
                     suspended = outcome
@@ -469,9 +510,11 @@ class Scheduler:
                 serial = running_serial(
                     settings["adb"], settings["serial"], settings["mumu_index"]
                 )
+            from merlin.emulator import session_device
+
             with self.lock:
                 self.serial = serial
-                self.device = AdbDevice(settings["adb"], serial)
+                self.device = session_device(self, serial, AdbDevice)
             from merlin.home import HaloSetup
             self.halo_setup = HaloSetup(settings["halo_speed"])
             self.log("已选择 " + serial, "设备")
@@ -495,5 +538,6 @@ class Scheduler:
                 self.elapsed = time.monotonic() - self.started
                 self.started = 0
                 self.device = None
+                self.only_index = None
                 self.status = "已停止" if self.stopped.is_set() else result
                 self.log("任务" + self.status)

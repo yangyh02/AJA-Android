@@ -547,6 +547,10 @@ class FlipTask(DailyTask):
 
     swipes = {**DailyTask.swipes, "展开第五项": ("367", "1162", "367", "992", "425")}
     action_limit = 10000
+    # The upgrade animation leaves a matchable green button under its veil.
+    # Require fresh, settled controls after every tap, never the original cards.
+    COOLDOWN = 1.8
+    SETTLE = .65
 
     def __init__(self, settings, control):
         super().__init__(FLIP, control.log, task_scenes=(RACE_EVENT, OTHER_EVENT))
@@ -555,6 +559,8 @@ class FlipTask(DailyTask):
         self.swiped = self.picked = 0
         self.missing = self.balance = None
         self.unchanged = 0
+        self.next_flip = 0
+        self.settling = None
 
     def entered_scene(self, scene):
         self.missing = None
@@ -570,8 +576,38 @@ class FlipTask(DailyTask):
 
     def decide(self, obs, frame, vision, now):
         if obs.scene != FLIP or obs.dismiss_hint:
-            self.missing = None
+            self.missing = self.settling = None
         return super().decide(obs, frame, vision, now)
+
+    def board_ready(self, frame, button, now):
+        x, y, w, h = button.box
+        if (now < self.next_flip or frame.shape[:2] != (1280, 720)
+                or abs(x + w // 2 - 357) > 12 or abs(y + h // 2 - 1061) > 6
+                or cv2.mean(frame[1030:1110, 160:560])[1] < 143
+                or not green(crop(frame, button.box))):
+            self.settling = None
+            return False
+        # Compare consecutive samples of the progress text and key counter.
+        # Ambient effects, the nine changing cards and the Halo icon are outside.
+        progress = frame[947:973, 288:456]
+        counter = frame[1087:1117, 381:460]
+        if (self.settling is None or now - self.settling[1] > 1.25
+                or cv2.absdiff(progress, self.settling[2]).mean() > 7
+                or cv2.absdiff(counter, self.settling[3]).mean() > 6):
+            self.settling = [now, now, progress.copy(), counter.copy(), 1]
+            return False
+        self.settling[1] = now
+        self.settling[4] += 1
+        if self.settling[4] < 3 or now - self.settling[0] < self.SETTLE:
+            return False
+        if self.balance is not None and cv2.absdiff(counter, self.balance).mean() < 2.5:
+            # Never turn a delayed response into a rapid series of inputs.
+            if now < self.next_flip + 3:
+                return False
+            if self.unchanged:
+                self.manual("翻牌后秘钥没有变化")
+                return False
+        return True
 
     def plan(self, obs, frame, vision, now):
         if obs.scene == OTHER_EVENT:
@@ -599,14 +635,19 @@ class FlipTask(DailyTask):
         if obs.scene != FLIP:
             return self.navigate(obs, now)
         if not obs.action_hit(EXIT) or not obs.action_hit("翻翻乐"):
-            self.missing = None
+            self.missing = self.settling = None
             return None
         button = obs.action_hit("翻牌")
-        if button and green(crop(frame, button.box)):
+        if button:
             self.missing = None
-            if self.unchanged >= 6:
-                return self.manual("连续翻牌后秘钥数量没有变化")
+            if not self.board_ready(frame, button, now):
+                return None
+            # Inside the lower edge of the actual green control. The old title
+            # centre overlapped option 3 on the incoming event. The gap between
+            # the initial third and fourth rows spans y=1106..1128 at 720p.
+            button.box = (335, 1112, 44, 8)
             return "翻牌"
+        self.settling = None
         if obs.action_hit("获取秘钥"):
             return EXIT if self.stable("获取秘钥") else None
         # A transition animation can briefly obscure the button.
@@ -623,18 +664,20 @@ class FlipTask(DailyTask):
     def resume(self, now):
         super().resume(now)
         self.swiped = self.picked = self.unchanged = 0
-        self.balance = self.missing = None
+        self.balance = self.missing = self.settling = None
+        self.next_flip = now + self.COOLDOWN
 
     def on_action(self, obs, action, frame, now):
         if action == "翻牌":
             counter = frame[1087:1117, 381:460]
             same = (
                 self.balance is not None
-                and cv2.absdiff(counter, self.balance).mean() < 1.2
+                and cv2.absdiff(counter, self.balance).mean() < 2.5
             )
             self.unchanged = self.unchanged + 1 if same else 0
             self.balance = counter.copy()
-            self.until = now + 0.45
+            self.settling = None
+            self.next_flip = now + self.COOLDOWN
         elif action == "展开第五项":
             self.swiped += 1
             self.until = now + 0.85
