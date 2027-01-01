@@ -31,7 +31,7 @@ def _selection(directory, override):
     raw = str(override) if override is not None else (
         pointer.read_text("utf8") if pointer.exists() else "-\n-")
     if len(raw) > 512 or len(raw.splitlines()) != 2:
-        raise ValueError("资源配置异常，请恢复内置资源")
+        raise ValueError("资源配置异常，请运行设备自检")
     result = []
     for kind, key in zip(("full", "scenes"), raw.splitlines()):
         if key == "-":
@@ -39,7 +39,7 @@ def _selection(directory, override):
         elif re.fullmatch(kind + "_" + _VERSION + r"_[0-9a-f-]{36}\.zip", key):
             result.append(directory / key)
         else:
-            raise ValueError("资源标识无效，请恢复内置资源")
+            raise ValueError("资源标识无效，请运行设备自检")
     return result
 
 
@@ -222,7 +222,7 @@ def load(home, apk, candidate=None, fresh=False, task_bytes=None, checking_tasks
                     _validate(folder)
                 folder.rename(dest)
     if any((dest / name).read_bytes() != content for name, content in modules.items()):
-        raise ValueError("任务文件已损坏，请恢复内置任务")
+        raise ValueError("任务文件已损坏，请运行设备自检")
     # A new queue may follow SCREEN_OFF without restarting the interpreter.
     # Reload only the extracted AJA modules while holding TaskEngine.pythonLock.
     # Native packages, extracted files and user configuration stay in place.

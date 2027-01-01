@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, logBody, diagnostics, resourceStatus;
-    private Button start, pause, stop, check, resetTasks, resetResources, orbGrant;
+    private Button start, pause, stop, check, orbGrant;
     private UpdatePanel updates;
     private LinearLayout dashboard;
     private boolean resourcesBusy;
@@ -132,10 +132,7 @@ public final class MainActivity extends Activity {
             String summary = CaptureService.progressText;
             progress.setVisibility(summary.isEmpty() || !virtualMode.isChecked() ? View.GONE : View.VISIBLE);
             if (!summary.contentEquals(progress.getText())) progress.setText(summary);
-            boolean show = visible && showPreview.isChecked() && selected == 0;
-            Bitmap latest = CaptureService.viewVirtual(show);
-            preview.setImageBitmap(latest);
-            preview.setVisibility(show && latest != null ? View.VISIBLE : View.GONE);
+            updatePreview();
             board.refresh(active || !ready);
             status.setText(CaptureService.status);
             start.setVisibility(active ? View.GONE : View.VISIBLE);
@@ -144,8 +141,6 @@ public final class MainActivity extends Activity {
             pause.setText(CaptureService.paused ? "继续" : "暂停");
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
             check.setEnabled(ready && !active);
-            resetResources.setEnabled(ready && !active);
-            resetTasks.setEnabled(ready && !active);
             dashboard.setVisibility(visible ? View.VISIBLE : View.GONE);
             if (selected==3) refreshLogs(false);
             if (!isFinishing() && !isDestroyed()) ui.postDelayed(this, active ? 600 : 1200);
@@ -214,13 +209,20 @@ public final class MainActivity extends Activity {
         grantShizuku = button(grant, "申请 Shizuku 授权", v -> requestSetupPermission(true));
         tint(grantShizuku, GREEN);
         showPreview = new CheckBox(this);
-        showPreview.setText("在任务清单预览虚拟屏 · 只读");
-        showPreview.setChecked(getPreferences(MODE_PRIVATE).getBoolean("virtualPreview", true));
-        showPreview.setOnCheckedChangeListener((v, on) ->
-                getPreferences(MODE_PRIVATE).edit().putBoolean("virtualPreview", on).apply());
+        showPreview.setText("虚拟屏预览 · 仅在此页显示");
+        showPreview.setChecked(getPreferences(MODE_PRIVATE).getBoolean("virtualPreview", false));
+        showPreview.setOnCheckedChangeListener((v, on) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("virtualPreview", on).apply();
+            updatePreview();
+        });
         showPreview.setTextColor(INK);
         showPreview.setVisibility(View.GONE);
         mode.addView(showPreview);
+        preview = new ImageView(this);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setVisibility(View.GONE);
+        preview.setContentDescription("虚拟屏游戏画面，只读");
+        mode.addView(preview, new LinearLayout.LayoutParams(-1, dp(328)));
         showOrb = new CheckBox(this);
         showOrb.setText("切到其他应用时显示进度悬浮球");
         showOrb.setTextColor(INK);
@@ -244,10 +246,6 @@ public final class MainActivity extends Activity {
         dimButton = button(dimActions, "暗屏运行", v -> showDimScreen());
         tint(dimButton, 0xff40383c);
         dimButton.setVisibility(View.GONE);
-        preview = new ImageView(this);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setVisibility(View.GONE);
-        dashboard.addView(preview, new LinearLayout.LayoutParams(-1, dp(328)));
         virtualMode.setChecked(Build.VERSION.SDK_INT >= 30 &&
                 getPreferences(MODE_PRIVATE).getBoolean("virtual", hasShizuku()));
         virtualMode.setOnCheckedChangeListener((v, on) -> {
@@ -272,12 +270,6 @@ public final class MainActivity extends Activity {
         text(assets, "更新管理", 17, INK, true);
         resourceStatus = text(assets, ResourceStore.describe(this), 14, GREEN, true);
         updates = new UpdatePanel(this, assets, resourceStatus);
-        LinearLayout restore = new LinearLayout(this);
-        assets.addView(restore);
-        resetResources=button(restore,"恢复内置资源",v->confirmReset(false));
-        resetTasks=button(restore,"恢复内置任务",v->confirmReset(true));
-        tint(resetResources,MUTED);
-        tint(resetTasks,MUTED);
         about(bodies[2]);
         LinearLayout history=card(bodies[3],CREAM);
         LinearLayout logActions=new LinearLayout(this);
@@ -311,11 +303,13 @@ public final class MainActivity extends Activity {
         if (message != null) message.setText("暗屏运行中 · 轻触恢复\n\n请保持亮屏，按电源键熄屏会停止任务。");
     }
 
-    private void confirmReset(boolean tasks) {
-        new AlertDialog.Builder(this).setTitle(tasks?"恢复内置任务？":"恢复内置资源？")
-            .setMessage("会移除对应的在线更新并暂停自动更新。任务清单、参数和仓库会保留。")
-            .setNegativeButton("取消",null)
-            .setPositiveButton("恢复",(d,w)->changeResources(null,tasks)).show();
+    private void updatePreview() {
+        boolean show = foreground && selected == 2 && showPreview.isChecked()
+                && dimScreen == null && CaptureService.running && CaptureService.automatic
+                && CaptureService.virtualActive();
+        Bitmap latest = CaptureService.viewVirtual(show);
+        preview.setImageBitmap(show ? latest : null);
+        preview.setVisibility(show && latest != null ? View.VISIBLE : View.GONE);
     }
 
     private void showDimScreen() {
@@ -385,6 +379,7 @@ public final class MainActivity extends Activity {
 
     private void selectTab(int index) {
         selected = index;
+        updatePreview();
         if (index==3) refreshLogs(true);
         View focused = getCurrentFocus();
         if (focused instanceof EditText) {
@@ -465,44 +460,6 @@ public final class MainActivity extends Activity {
     boolean updateIdle() {
         return foreground && !isFinishing() && !isDestroyed() && !loading && !requesting
                 && !CaptureService.running && !ResourceStore.busy.get();
-    }
-
-    private void changeResources(Uri file, boolean tasks) {
-        if (loading || requesting || CaptureService.running || ResourceStore.busy.get()) {
-            note("请先停止任务或等待自检完成");
-            return;
-        }
-        loading = true;
-        resourceStatus.setText("正在核对资源并运行自检…");
-        ui.removeCallbacks(refresh);
-        refresh.run();
-        worker.execute(() -> {
-            String result = "另一个操作正在进行，请稍后再试";
-            if (ResourceStore.busy.compareAndSet(false, true)) {
-                try {
-                    ResourceStore store = new ResourceStore(getApplicationContext());
-                    if (tasks) store.changeTasks(file);
-                    else store.change(file);
-                    result = tasks ? (file == null ? "已恢复内置任务" : "已更新任务代码")
-                            : (file == null ? "已恢复内置资源" : "任务资源已更新");
-                    result += "，自检通过";
-                } catch (Exception | LinkageError | OutOfMemoryError ex) {
-                    result = "未切换，已保留原有资源。\n" + (ex instanceof IOException
-                            ? ex.getMessage() : "校验或自检失败，请核对资源版本和剩余空间。");
-                } finally {
-                    ResourceStore.busy.set(false);
-                }
-            }
-            String message = result;
-            ui.post(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                resourceStatus.setText(ResourceStore.describe(this));
-                if (file == null && message.endsWith("自检通过")) updates.restored();
-                loaded();
-                new AlertDialog.Builder(this).setTitle("任务资源").setMessage(message)
-                        .setPositiveButton("完成", null).show();
-            });
-        });
     }
 
     private void runDiagnostics() {
@@ -711,7 +668,7 @@ public final class MainActivity extends Activity {
                 ? "申请 Shizuku 授权" : "打开 Shizuku");
         if (Build.VERSION.SDK_INT < 30) virtualHint.setText("虚拟屏需要 Android 11 或更高版本。当前使用屏幕共享。");
         else if (!virtual) virtualHint.setText("屏幕共享需要游戏保持在前台。勾选虚拟屏后可使用 Shizuku 后台运行。");
-        else if (state == SetupPermission.READY) virtualHint.setText("Shizuku 已授权 AJA。等预览出现登录画面后即可切换应用。");
+        else if (state == SetupPermission.READY) virtualHint.setText("Shizuku 已授权 AJA。启动清单后，虚拟屏可在后台运行。");
         else if (state == SetupPermission.OFFLINE) virtualHint.setText("未连接 Shizuku。启动服务后回到 AJA，首次会自动申请授权。");
         else if (state == SetupPermission.OUTDATED) virtualHint.setText("请将 Shizuku 升级到 13 或更高版本。");
         else virtualHint.setText("Shizuku 已运行，尚未授权 AJA。若没有弹窗，请在 Shizuku 的「已授权的应用」里打开 AJA 启程助手。授权不会启动游戏。");

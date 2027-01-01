@@ -3,7 +3,7 @@ package io.github.yangyh02.aja;
 import android.app.AlertDialog;
 import android.content.*;
 import android.net.Uri;
-import android.os.SystemClock;
+import android.view.View;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
@@ -13,10 +13,9 @@ import java.util.concurrent.*;
 final class UpdatePanel {
     private final MainActivity ui;
     private final TextView message, versions;
-    private final CheckBox auto;
-    private final Button check, apk;
+    private final Button check, apk, install;
+    private GithubUpdates offered;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
-    private long due;
     private boolean checking;
     private int generation;
     private GithubUpdates.AppRelease available;
@@ -24,26 +23,16 @@ final class UpdatePanel {
     UpdatePanel(MainActivity ui, LinearLayout box, TextView versions) {
         this.ui = ui;
         this.versions = versions;
-        SharedPreferences prefs = ui.getSharedPreferences("aja_updates", Context.MODE_PRIVATE);
-        auto = new CheckBox(ui);
-        auto.setSaveEnabled(false);
-        auto.setTextColor(MainActivity.INK);
-        auto.setText("空闲时自动更新任务与识别资源");
-        auto.setChecked(prefs.getBoolean("auto", true));
-        box.addView(auto);
-        message = ui.text(box, "从 GitHub 获取签名更新。离线时仍可使用本地版本。", 14, MainActivity.MUTED, false);
+        message = ui.text(box, "点「检查更新」查看可用版本，确认后再下载。", 14, MainActivity.MUTED, false);
         LinearLayout row = new LinearLayout(ui);
         box.addView(row);
-        check = ui.button(row, "检查并更新", v -> start(true));
+        check = ui.button(row, "检查更新", v -> checkVersions());
         apk = ui.button(row, "下载新版应用", v -> chooseDownload());
-        apk.setVisibility(android.view.View.GONE);
-        auto.setOnCheckedChangeListener((button, on) -> {
-            prefs.edit().putBoolean("auto", on).apply();
-            due = 0;
-            generation++;
-            if (!on) message.setText("自动更新已关闭，可手动检查。");
-            refresh();
-        });
+        apk.setVisibility(View.GONE);
+        LinearLayout components = new LinearLayout(ui);
+        box.addView(components);
+        install = ui.button(components, "下载并安装所列组件", v -> installPacks());
+        install.setVisibility(View.GONE);
     }
 
     private void chooseDownload() {
@@ -73,34 +62,70 @@ final class UpdatePanel {
         if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
         available = release;
         apk.setText(release == null ? "查看正式版" : "下载 " + release.version);
-        apk.setVisibility(android.view.View.VISIBLE);
-    }
-
-    void restored() {
-        auto.setChecked(false);
-        message.setText("已暂停自动更新。如需接收新版本，请重新勾选。");
+        apk.setVisibility(View.VISIBLE);
     }
 
     void refresh() {
-        boolean idle = ui.updateIdle();
-        auto.setEnabled(!ResourceStore.busy.get());
-        check.setEnabled(idle && !checking);
-        if (idle && !checking && auto.isChecked() && SystemClock.elapsedRealtime() >= due) start(false);
+        boolean idle = ui.updateIdle() && !checking;
+        check.setEnabled(idle);
+        install.setEnabled(idle && offered != null);
     }
 
-    private void start(boolean manual) {
+    private String appHint(GithubUpdates plan) {
+        return plan.apk == null ? "\n应用已是最新正式版。" : "\n发现新版应用 " + plan.apk.version + "，请手动安装。";
+    }
+
+    private void checkVersions() {
         if (checking || !ui.updateIdle()) return;
         checking = true;
-        check.setEnabled(false);
-        int ticket = generation;
+        offered = null;
+        install.setVisibility(View.GONE);
+        apk.setVisibility(View.GONE);
+        refresh();
+        int ticket = ++generation;
         message.setText("正在检查 GitHub…");
+        network.execute(() -> {
+            try {
+                ResourceStore store = new ResourceStore(ui.getApplicationContext());
+                GithubUpdates plan = store.plan(GithubUpdates.index());
+                ui.runOnUiThread(() -> {
+                    if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
+                    showRelease(ticket, plan.apk);
+                    StringBuilder text = new StringBuilder();
+                    if (plan.packs.isEmpty()) text.append("任务和识别资源已是最新。");
+                    else {
+                        offered = plan;
+                        long bytes = 0;
+                        for (GithubUpdates.Pack pack : plan.packs) {
+                            text.append(pack.label()).append('\n');
+                            bytes += pack.size;
+                        }
+                        text.append(String.format(Locale.CHINA, "下载大小约 %.2f MB", bytes / 1048576.0));
+                        install.setVisibility(View.VISIBLE);
+                    }
+                    finish(ticket, text + appHint(plan));
+                });
+            } catch (Exception | LinkageError | OutOfMemoryError e) {
+                ui.runOnUiThread(() -> {
+                    showRelease(ticket, null);
+                    finish(ticket, "检查失败，仍可使用当前版本或手动查看正式版。");
+                });
+            }
+        });
+    }
+
+    private void installPacks() {
+        if (checking || !ui.updateIdle() || offered == null) return;
+        GithubUpdates plan = offered;
+        offered = null;
+        install.setVisibility(View.GONE);
+        checking = true;
+        refresh();
+        int ticket = ++generation;
         network.execute(() -> {
             List<File> files = new ArrayList<>();
             try {
                 ResourceStore store = new ResourceStore(ui.getApplicationContext());
-                GithubUpdates plan = store.plan(GithubUpdates.index());
-                // A failed component download must not hide a new application release.
-                ui.runOnUiThread(() -> showRelease(ticket, plan.apk));
                 for (GithubUpdates.Pack pack : plan.packs) {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                     ui.runOnUiThread(() -> {
@@ -110,31 +135,24 @@ final class UpdatePanel {
                     files.add(file);
                     GithubUpdates.download(pack, file);
                 }
-                ui.runOnUiThread(() -> ready(ticket, manual, store, plan, files));
+                ui.runOnUiThread(() -> ready(ticket, store, plan, files));
             } catch (Exception | LinkageError | OutOfMemoryError e) {
                 remove(files);
-                ui.runOnUiThread(() -> {
-                    showRelease(ticket, available);
-                    finish(ticket, "更新检查或下载失败，继续使用当前版本。可手动查看正式版。", 120);
-                });
+                ui.runOnUiThread(() -> finish(ticket, "下载失败，保留当前版本。请重新检查更新。"));
             }
         });
     }
 
-    private void ready(int ticket, boolean manual, ResourceStore store, GithubUpdates plan, List<File> files) {
+    private void ready(int ticket, ResourceStore store, GithubUpdates plan, List<File> files) {
         if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) {
             remove(files);
             checking = false;
             return;
         }
-        String hint = plan.apk == null ? "\n应用已是最新正式版。" : "\n发现新版应用 " + plan.apk.version + "，请手动安装。";
-        if (files.isEmpty()) {
-            finish(ticket, "任务和识别资源已是最新。" + hint, 900);
-            return;
-        }
+        String hint = appHint(plan);
         if (!ui.updateIdle() || !ResourceStore.busy.compareAndSet(false, true)) {
             remove(files);
-            finish(ticket, (manual && !auto.isChecked() ? "请在空闲时重新检查。" : "空闲后将重新检查更新。") + hint, 10);
+            finish(ticket, "任务或自检正在运行，请在空闲时重新检查。" + hint);
             return;
         }
         refresh();
@@ -153,14 +171,13 @@ final class UpdatePanel {
                 remove(files);
                 ResourceStore.busy.set(false);
             }
-            ui.runOnUiThread(() -> finish(ticket, result + hint, 900));
+            ui.runOnUiThread(() -> finish(ticket, result + hint));
         });
     }
 
-    private void finish(int ticket, String status, int seconds) {
-        checking = false;
+    private void finish(int ticket, String status) {
         if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
-        due = SystemClock.elapsedRealtime() + seconds * 1000L;
+        checking = false;
         versions.setText(ResourceStore.describe(ui));
         message.setText(status);
         refresh();

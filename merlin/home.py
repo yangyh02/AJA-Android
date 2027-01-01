@@ -108,12 +108,34 @@ class HomeVision:
             )
         return None
 
+    def halo_controls(self, f, pending=False):
+        """A modal owns the frame even if the game title/button is still visible."""
+        if self.hit(f, HALO) and (settings := self.hit(f, "设置")):
+            return HALO, settings, None
+        # An opaque white sheet spans the screen. Both bands are empty on
+        # the settings sheet, independent of the game or the edge toggle.
+        if min(cv2.mean(f[414:506:5, 60:660:5])[:3]) < 239:
+            return None, None, None
+        lower = min(cv2.mean(f[818:921:5, 60:660:5])[:3]) >= 239
+        title = self.hit(f, "功能设置", (78, 300, 215, 116), .67)
+        back = self.hit(f, "返回光环", (18, 296, 100, 120), .79)
+        if not lower or not (title or back):
+            return (OPTIONS if pending else None), None, None
+        # Android fonts differ from MuMu. Match just the symbol, then
+        # verify the title/arrow independently before returning a target.
+        hide = None
+        if "隐藏图标" in self.data:
+            (x, y, w, _), picture = self.data["隐藏图标"]
+            icon = picture[:round(w * .77)]
+            score, box = match_template(f, icon, (x - 36, y - 52, w + 72, icon.shape[0] + 104))
+            if score >= .90 and (title or (pending and back)):
+                hide = Hit("隐藏图标", score, .90, box, ("操作按钮",))
+        if (title and back) or hide or pending:
+            return OPTIONS, hide, back
+        return None, None, None
+
     def panel(self, f):
-        if self.hit(f, HALO) and self.hit(f, "设置"):
-            return HALO
-        if self.hit(f, "功能设置") and self.hit(f, "隐藏图标"):
-            return OPTIONS
-        return None
+        return self.halo_controls(f)[0]
 
     def inspect(self, f, *, chase_result=False):
         if f.shape[:2] != (1280, 720) or not self.data:
@@ -248,33 +270,49 @@ class HaloSetup:
 
     def __init__(self, target):
         self.target = target
-        self.done = self.hidden = False
+        self.done = False
         self.next_scan = self.wait = self.attempts = self.tries = 0
         self.last = None
+        self.pending_until = 0
+        self.clear_since = None
+        self.settings_tries = self.hide_tries = 0
 
     def step(self, vision, f, now):
         if self.done or f is None or f.shape[:2] != (1280, 720) or not vision.data:
             return None
         if now < self.wait:
             return False
-        panel = vision.panel(f)
+        pending = self.last in ("设置", "隐藏图标")
+        panel, target, back = vision.halo_controls(f, pending)
         if not panel:
-            if self.hidden:
-                self.done = True
-                return None
+            if pending:
+                # Wait out the transition. Missing one frame of the sheet
+                # must not permit a tap on the login button beneath it.
+                if self.clear_since is None:
+                    self.clear_since = now
+                    return False
+                if now - self.clear_since < .25 or now < self.pending_until:
+                    return False
             if now < self.next_scan:
                 return None
             self.next_scan = now + 1.5
             hit = vision.bubble(f)
             if not hit:
+                self.done = self.last == "隐藏图标"
+                self.last = None
                 return None
             if self.tries >= 3:
                 raise RuntimeError("未能展开光环助手，请手动隐藏图标后重试")
             return hit
+        self.clear_since = None
         if panel == OPTIONS:
-            return vision.hit(
-                f, "隐藏图标" if self.last == "设置" or self.hidden else "返回光环"
-            )
+            if not pending:
+                # Started with the sheet already open. Verify the configured
+                # speed on the main panel before hiding the helper.
+                return back or False
+            if self.hide_tries >= 3:
+                raise RuntimeError("光环设置仍在前台，请手动隐藏图标后重试")
+            return target or False
         state = max(
             (vision.hit(f, k, threshold=-1) for k in ("已开启", "已关闭")),
             key=lambda h: h.score,
@@ -287,12 +325,16 @@ class HaloSetup:
         if current is None:
             return False
         if current == self.target:
-            return vision.hit(f, "设置")
+            if self.settings_tries >= 3:
+                raise RuntimeError("光环设置未打开，请手动隐藏图标后重试")
+            return target or False
         return vision.hit(f, "加速" if current < self.target else "减速") or False
 
     def sent(self, hit, now):
         self.last = hit.name
         self.tries += int(hit.name in ("光环球", "光环贴边"))
+        self.settings_tries += int(hit.name == "设置")
+        self.hide_tries += int(hit.name == "隐藏图标")
         self.attempts += 1
         if self.attempts > 45:
             raise RuntimeError("光环倍速未稳定，请检查助手界面")
@@ -300,4 +342,5 @@ class HaloSetup:
             0.85 if hit.name in ("设置", "隐藏图标", "光环球", "光环贴边") else 0.32
         )
         self.next_scan = self.wait
-        self.hidden = hit.name == "隐藏图标"
+        self.clear_since = None
+        self.pending_until = now + (2.5 if hit.name == "设置" else .85)

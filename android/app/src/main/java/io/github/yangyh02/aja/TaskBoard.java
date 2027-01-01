@@ -7,8 +7,12 @@ import android.content.res.ColorStateList;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
@@ -62,7 +66,7 @@ final class TaskBoard {
         LinearLayout ready = ui.card(software, CREAM);
         ui.text(ready, "运行准备", 17, INK, true);
         accessState = ui.text(ready, "", 14, GREEN, true);
-        ui.text(ready, "先用中文竖屏打开《剑与远征：启程》，完成账号登录。使用虚拟屏时先退出主屏游戏，启动清单后可在 AJA 预览。使用屏幕共享时请切回游戏并保持亮屏。", 14, INK, false);
+        ui.text(ready, "先用中文竖屏打开《剑与远征：启程》，完成账号登录。使用虚拟屏时先退出主屏游戏，可在「软件设置」的「运行方式」中开启预览。使用屏幕共享时请切回游戏并保持亮屏。", 14, INK, false);
         access = link(ready, "无障碍设置  ›", v -> ui.explainAccess());
         redraw();
         buildOptions(options);
@@ -113,6 +117,7 @@ final class TaskBoard {
     private final Button[] taskSelectors = new Button[KEYS.length];
     private Button dailySelector;
     private TextView dailySummary;
+    private LinearLayout dailyDetails;
 
     private void buildGroups(LinearLayout page) {
         LinearLayout box = ui.card(page, CREAM);
@@ -120,10 +125,14 @@ final class TaskBoard {
         LinearLayout daily = row(box);
         LinearLayout block = groupTitle(daily, DAILY);
         dailySummary = ui.text(block, "", 12, MUTED, false);
-        Button edit = link(daily, "自选 ›", v -> editDaily());
-        edit.setContentDescription("自选日常任务");
-        options.add(edit);
-        block.setOnClickListener(v -> editDaily());
+        Button edit = link(daily, "展开", null);
+        edit.setOnClickListener(v -> {
+            if (locked) return;
+            boolean open = dailyDetails.getVisibility() != View.VISIBLE;
+            dailyDetails.setVisibility(open ? View.VISIBLE : View.GONE);
+            edit.setText(open ? "收起" : "展开");
+        });
+        block.setOnClickListener(v -> edit.performClick());
         dailySelector = link(daily, "全选", v -> {
             if (locked) return;
             boolean[] checked = new boolean[ITEMS[DAILY].length];
@@ -132,6 +141,10 @@ final class TaskBoard {
             redraw();
         });
         options.add(dailySelector);
+        dailyDetails = new LinearLayout(ui);
+        dailyDetails.setOrientation(LinearLayout.VERTICAL);
+        dailyDetails.setVisibility(View.GONE);
+        box.addView(dailyDetails);
 
         divider(box);
         ui.text(box, GROUPS[WEEKLY], 16, INK, true);
@@ -175,23 +188,21 @@ final class TaskBoard {
         options.add(taskSelectors[id]);
     }
 
-    private void editDaily() {
-        if (locked) return;
-        int[] ids=ITEMS[DAILY];
-        boolean[] selected=new boolean[ids.length];
-        String[] names=new String[ids.length];
-        for(int i=0;i<ids.length;i++){
-            names[i]=NAMES[ids[i]];
-            selected[i]=jobs.contains(ids[i]);
-        }
-        new AlertDialog.Builder(ui).setTitle("自选日常任务")
-            .setMultiChoiceItems(names,selected,(d,i,on)->selected[i]=on)
-            .setNegativeButton("取消",null)
-            .setPositiveButton("保存",(d,w)->{
+    private void redrawDaily() {
+        dailyDetails.removeAllViews();
+        renderRows(dailyDetails, QueueCatalog.selection(jobs, DAILY_ROW));
+        for (int id : ITEMS[DAILY]) {
+            if (jobs.contains(id)) continue;
+            LinearLayout line = row(dailyDetails);
+            label(line, "  " + NAMES[id], 14).setTextColor(MUTED);
+            Button add = link(line, "加入", v -> {
                 if (locked) return;
-                QueueCatalog.applyDaily(jobs,selected);
+                QueueCatalog.toggleItem(jobs, id);
                 redraw();
-            }).show();
+            });
+            add.setTextColor(GREEN);
+            add.setContentDescription("加入" + NAMES[id]);
+        }
     }
 
     private LinearLayout row(LinearLayout parent) {
@@ -220,22 +231,45 @@ final class TaskBoard {
         return b;
     }
 
-    private void move(LinearLayout parent, int index, int delta, String symbol, String action) {
-        int to = index + delta;
+    private void move(LinearLayout parent, int job, int delta, String symbol, String action, boolean shown) {
         Button b = link(parent, symbol, v -> {
-            if (locked || index >= jobs.size()) return;
-            int old = jobs.remove(index);
-            if (delta != 0) jobs.add(to, old);
+            if (locked) return;
+            QueueCatalog.moveItem(jobs, job, delta);
             redraw();
         });
         b.setTextSize(20);
-        b.setContentDescription(action + "第 " + (index + 1) + " 项" + NAMES[jobs.get(index)]);
-        if (to < 0 || to >= jobs.size()) b.setVisibility(View.INVISIBLE);
+        b.setContentDescription(action + (job == DAILY_ROW ? "日常" : NAMES[job]));
+        if (!shown) b.setVisibility(View.INVISIBLE);
+    }
+
+    private void renderRows(LinearLayout parent, ArrayList<Integer> rows) {
+        for (int i = 0; i < rows.size(); i++) {
+            int job = rows.get(i);
+            LinearLayout line = row(parent);
+            if (i % 2 == 0) line.setBackgroundColor(0xffffeac3);
+            String title = "  " + (i + 1) + "   " + (job == DAILY_ROW ? "日常" : NAMES[job]);
+            TextView name = label(line, title, 14);
+            if (job == DAILY_ROW) {
+                SpannableString hint = new SpannableString("  明细见下方");
+                hint.setSpan(new RelativeSizeSpan(.8f), 0, hint.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                hint.setSpan(new ForegroundColorSpan(MUTED), 0, hint.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                name.append(hint);
+            }
+            name.setMinHeight(ui.dp(46));
+            name.setGravity(Gravity.CENTER_VERTICAL);
+            name.setOnClickListener(v -> { if (!locked) ui.beginTasks(job); });
+            move(line, job, -1, "↑", "上移", i > 0);
+            move(line, job, 1, "↓", "下移", i + 1 < rows.size());
+            move(line, job, 0, "×", "移除", true);
+        }
     }
 
     private void redraw() {
         entries.removeAllViews();
-        count.setText("执行顺序    " + jobs.size());
+        ArrayList<Integer> rows = QueueCatalog.rows(jobs);
+        count.setText("执行顺序    " + rows.size());
+        renderRows(entries, rows);
+        redrawDaily();
         int n = QueueCatalog.count(jobs, DAILY);
         boolean all = n == ITEMS[DAILY].length;
         dailySummary.setText(n == 0 ? "好友、邮件等 " + ITEMS[DAILY].length + " 项"
@@ -255,19 +289,7 @@ final class TaskBoard {
         clear.setEnabled(!jobs.isEmpty());
         clear.setAlpha(jobs.isEmpty() ? .4f : 1);
         ArrayList<String> saved = new ArrayList<>();
-        for (int i = 0; i < jobs.size(); i++) {
-            int job = jobs.get(i);
-            saved.add(KEYS[job]);
-            LinearLayout line = row(entries);
-            if (i % 2 == 0) line.setBackgroundColor(0xffffeac3);
-            TextView name = label(line, "  " + (i + 1) + "   " + NAMES[job], 14);
-            name.setMinHeight(ui.dp(46));
-            name.setGravity(Gravity.CENTER_VERTICAL);
-            name.setOnClickListener(v -> { if (!locked) ui.beginTasks(job); });
-            move(line, i, -1, "↑", "上移");
-            move(line, i, 1, "↓", "下移");
-            move(line, i, 0, "×", "移除");
-        }
+        for (int job : jobs) saved.add(KEYS[job]);
         if (jobs.isEmpty()) ui.text(entries, "在下方选择日常、周常、推图或角色识别。", 14, MUTED, false);
         prefs.edit().putString("queue", TextUtils.join(",", saved))
                 .putLong("queueUtcDay", queueDay).apply();
@@ -278,6 +300,7 @@ final class TaskBoard {
         if (active != locked) {
             locked = active;
             entries.setAlpha(locked ? .58f : 1);
+            dailyDetails.setAlpha(locked ? .58f : 1);
             clear.setEnabled(!locked && !jobs.isEmpty());
             access.setEnabled(!locked);
             roster.setEnabled(!locked);
@@ -409,10 +432,10 @@ final class TaskBoard {
     }
 
     String summary(int single) {
-        java.util.List<Integer> selection = single < 0 ? jobs : java.util.Collections.singletonList(single);
+        java.util.List<Integer> selection = QueueCatalog.selection(jobs, single);
         ArrayList<String> labels = new ArrayList<>();
         for (int job : selection) labels.add(NAMES[job]);
-        String s = (single < 0 ? "" : "只执行 · ") + TextUtils.join(" → ", labels);
+        String s = (single == -1 ? "" : "只执行 · ") + TextUtils.join(" → ", labels);
         if (selection.contains(3)) s += "\n角色识别会更新仓库。少数角色练度不足时，建议手动修改。";
         if (selection.contains(12)) s += "\n挂机奖励仅使用免费次数，最多三次。";
         if (selection.contains(11)) s += "\n五连追猎 " + prefs.getInt("chase_count", 1) + " 轮，次数不足时自动确认购买，不消耗钻石。";
@@ -437,10 +460,10 @@ final class TaskBoard {
     }
 
     String snapshot(int single) {
-        if (jobs.isEmpty()) return null;
+        java.util.List<Integer> selection = QueueCatalog.selection(jobs, single);
+        if (selection.isEmpty()) return null;
         JSONArray keys = new JSONArray();
-        if (single < 0) for (int job : jobs) keys.put(KEYS[job]);
-        else keys.put(KEYS[single]);
+        for (int job : selection) keys.put(KEYS[job]);
         try {
             return new JSONObject().put("queue", keys)
                     .put("failures", prefs.getInt("failures", 2))

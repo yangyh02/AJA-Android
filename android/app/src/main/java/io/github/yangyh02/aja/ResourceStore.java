@@ -3,7 +3,6 @@ package io.github.yangyh02.aja;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
-import android.net.Uri;
 import android.os.Build;
 
 import java.io.*;
@@ -48,11 +47,11 @@ final class ResourceStore {
         if (!active.isFile()) return new String[]{"-", "-"};
         String[] keys;
         try (FileInputStream input = new FileInputStream(active)) { keys = read(input).split("\\n"); }
-        ResourcePack.require(keys.length == 2, "资源配置异常，请恢复内置");
+        ResourcePack.require(keys.length == 2, "资源配置异常，请运行设备自检");
         for (int i = 0; i < keys.length; i++) {
             if (keys[i].equals("-")) continue;
             ResourcePack.require(keys[i].startsWith(i == 0 ? "full_" : "scenes_")
-                    && keys[i].matches(KEY) && new File(dir, keys[i]).isFile(), "外部资源缺失，请恢复内置");
+                    && keys[i].matches(KEY) && new File(dir, keys[i]).isFile(), "外部资源缺失，请运行设备自检");
         }
         return keys;
     }
@@ -70,7 +69,7 @@ final class ResourceStore {
             String label = store.tasks.isFile() && !older(policy, store.taskBase) ? "任务包 " + policy : "内置任务 " + store.taskBase;
             return label + "\n场景模板 " + scenes + "　·　模型 " + store.version(keys[0]);
         } catch (IOException | RuntimeException bad) {
-            return "无法读取当前版本，请恢复内置资源";
+            return "无法读取当前版本，请运行设备自检";
         }
     }
 
@@ -82,18 +81,9 @@ final class ResourceStore {
         return GithubUpdates.parse(index, apk, older(task, taskBase) ? taskBase : task, scenes, full);
     }
 
-    private interface Source { InputStream open() throws IOException; }
-
-    private Source local(Uri uri) throws IOException {
-        if (uri == null) return null;
-        ResourcePack.require("content".equals(uri.getScheme()), "请使用系统文件选择器");
-        return () -> app.getContentResolver().openInputStream(uri);
-    }
-
     void apply(GithubUpdates.Pack pack, File file) throws Exception {
-        Source input = () -> new FileInputStream(file);
-        if ("tasks".equals(pack.kind)) changeTasks(input, pack);
-        else change(input, pack);
+        if ("tasks".equals(pack.kind)) changeTasks(file, pack);
+        else change(file, pack);
     }
 
     @SuppressWarnings("deprecation")
@@ -114,61 +104,51 @@ final class ResourceStore {
             TaskPack pack = TaskPack.verify(s.tasks, s.ownCertificate());
             return older(pack.version, s.taskBase) ? null : pack.modules;
         } catch (Exception e) {
-            throw new IllegalStateException("任务包无法验证，请恢复内置任务", e);
+            throw new IllegalStateException("任务包无法验证，请运行设备自检", e);
         }
     }
 
-    void changeTasks(Uri uri) throws Exception {
-        changeTasks(local(uri), null);
-    }
-
-    private void changeTasks(Source source, GithubUpdates.Pack expected) throws Exception {
+    private void changeTasks(File source, GithubUpdates.Pack expected) throws Exception {
         synchronized (TaskEngine.pythonLock) {
             ResourcePack.require(!CaptureService.running, "请先停止任务或画面识别");
             ResourcePack.require(dir.isDirectory() || dir.mkdirs(), "无法创建任务目录");
             File pending = new File(dir, "tasks.tmp");
             try {
-                TaskPack next = null;
-                if (source != null) {
-                    try (InputStream input = source.open();
-                         FileOutputStream out = new FileOutputStream(pending)) {
-                        ResourcePack.require(input != null, "无法读取任务包");
-                        ResourcePack.copy(input, out, TaskPack.MAX, new byte[16384]);
-                        out.getFD().sync();
-                    }
-                    byte[] cert = ownCertificate();
-                    next = TaskPack.verify(pending, cert);
-                    ResourcePack.require(expected == null || expected.version.equals(next.version), "任务版本与发布信息不符");
-                    ResourcePack.require(!older(next.version, taskBase) &&
-                            (!tasks.exists() || !older(next.version, TaskPack.verify(tasks, cert).version)),
-                            "任务版本过旧");
+                try (InputStream input = new FileInputStream(source);
+                     FileOutputStream out = new FileOutputStream(pending)) {
+                    ResourcePack.copy(input, out, TaskPack.MAX, new byte[16384]);
+                    out.getFD().sync();
                 }
+                byte[] cert = ownCertificate();
+                TaskPack next = TaskPack.verify(pending, cert);
+                ResourcePack.require(expected.version.equals(next.version), "任务版本与发布信息不符");
+                ResourcePack.require(!older(next.version, taskBase) &&
+                        (!tasks.exists() || !older(next.version, TaskPack.verify(tasks, cert).version)),
+                        "任务版本过旧");
                 try {
-                    TaskEngine.checkTasks(app, next == null ? null : next.modules);
+                    TaskEngine.checkTasks(app, next.modules);
                 } finally {
                     NativeOrt.release();
                 }
                 ResourcePack.require(!CaptureService.running && !Thread.currentThread().isInterrupted(), "请先停止任务");
-                if (next == null) Files.deleteIfExists(tasks.toPath());
-                else Files.move(pending.toPath(), tasks.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                Files.move(pending.toPath(), tasks.toPath(), StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);
                 app.getSharedPreferences("aja_tasks", 0).edit()
-                        .putString("version", next == null ? taskBase : next.version).apply();
+                        .putString("version", next.version).apply();
             } finally { pending.delete(); }
         }
     }
 
-    private String install(Source source, String[] keys, GithubUpdates.Pack expected) throws Exception {
+    private String install(File source, String[] keys, GithubUpdates.Pack expected) throws Exception {
         File raw = new File(dir, "incoming.tmp"), normalized = new File(dir, "verified.tmp");
         try {
-            try (InputStream in = source.open();
+            try (InputStream in = new FileInputStream(source);
                  OutputStream output = new FileOutputStream(raw)) {
-                ResourcePack.require(in != null, "无法读取所选文件");
                 ResourcePack.copy(in, output, ResourcePack.MAX_BYTES, new byte[32768]);
             }
             ResourcePack data = ResourcePack.verify(raw, normalized, ownCertificate());
-            ResourcePack.require(expected == null || (expected.kind.equals(data.kind) &&
-                    expected.version.equals(data.version)), "资源与发布信息不符");
+            ResourcePack.require(expected.kind.equals(data.kind) &&
+                    expected.version.equals(data.version), "资源与发布信息不符");
             boolean full = "full".equals(data.kind);
             String base = full || keys[1].equals("-") ? keys[0] : keys[1];
             ResourcePack.require(!older(data.version, version(base)) && !older(data.version, bundled),
@@ -184,16 +164,12 @@ final class ResourceStore {
         }
     }
 
-    void change(Uri uri) throws Exception {
-        change(local(uri), null);
-    }
-
-    private void change(Source source, GithubUpdates.Pack expected) throws Exception {
+    private void change(File source, GithubUpdates.Pack expected) throws Exception {
         synchronized (TaskEngine.pythonLock) {
             ResourcePack.require(!CaptureService.running, "请先停止当前任务或画面识别");
             ResourcePack.require(dir.isDirectory() || dir.mkdirs(), "无法创建资源目录");
-            String[] keys = source == null ? new String[]{"-", "-"} : current();
-            String added = source == null ? null : install(source, keys, expected);
+            String[] keys = current();
+            String added = install(source, keys, expected);
             String next = keys[0] + "\n" + keys[1];
             File temp = new File(dir, "current.tmp");
             try {

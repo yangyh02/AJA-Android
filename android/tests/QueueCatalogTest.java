@@ -14,6 +14,12 @@ public class QueueCatalogTest {
         if (day != 0 || next != 1) throw new AssertionError("UTC midnight");
         ArrayList<Integer> fresh = QueueCatalog.onOpen("", -1, day, false);
         expect(fresh,1,0,9,6,2,5,4,10,12,13,7);
+        int group = QueueCatalog.DAILY_ROW;
+        expect(QueueCatalog.rows(fresh),group,7);
+        expect(QueueCatalog.selection(fresh,group),1,0,9,6,2,5,4,10,12,13);
+        expect(QueueCatalog.selection(fresh,-1),1,0,9,6,2,5,4,10,12,13,7);
+        expect(QueueCatalog.selection(fresh,0),0);
+        expect(QueueCatalog.selection(fresh,8));
         QueueCatalog.scanFirst(fresh);
         QueueCatalog.scanFirst(fresh);
         expect(fresh,3,1,0,9,6,2,5,4,10,12,13,7);
@@ -57,6 +63,33 @@ public class QueueCatalogTest {
         expect(weekly);
         expect(QueueCatalog.onOpen("chase",day,day,false),11);
         expect(QueueCatalog.onOpen("chase,flip,cycle",day,day,false),11,8,7);
+        ArrayList<Integer> old = QueueCatalog.restore("scan,arena,chase,mail,cycle,friends,flip");
+        expect(old,3,6,0,1,11,7,8);
+        expect(QueueCatalog.rows(old),3,group,11,7,8);
+        QueueCatalog.moveItem(old,group,1);
+        expect(old,3,11,6,0,1,7,8);
+        QueueCatalog.moveItem(old,11,1);
+        expect(old,3,6,0,1,11,7,8);
+        QueueCatalog.moveItem(old,6,-1);
+        QueueCatalog.moveItem(old,1,1);
+        expect(old,3,6,0,1,11,7,8);
+        QueueCatalog.moveItem(old,1,-1);
+        QueueCatalog.toggleItem(old,9);
+        expect(old,3,9,6,1,0,11,7,8);
+        expect(QueueCatalog.selection(old,group),9,6,1,0);
+        QueueCatalog.moveItem(old,6,0);
+        expect(old,3,9,1,0,11,7,8);
+        QueueCatalog.moveItem(old,group,0);
+        expect(old,3,11,7,8);
+        expect(QueueCatalog.selection(old,group));
+        QueueCatalog.toggleItem(old,9);
+        expect(old,3,11,9,7,8);
+        QueueCatalog.moveItem(old,group,1);
+        QueueCatalog.toggleItem(old,4);
+        expect(old,3,11,7,9,4,8);
+        QueueCatalog.toggleItem(old,9);
+        QueueCatalog.toggleItem(old,4);
+        expect(QueueCatalog.rows(old),3,11,7,8);
         System.out.println("Queue catalog passed");
     }
 }
