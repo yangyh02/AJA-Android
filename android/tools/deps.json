@@ -1,0 +1,102 @@
+[
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/bootstrap/16.1.0/bootstrap-16.1.0-3.10.imy",
+    "sha256": "35213476c415316e43b92fb156b46889379b01440018fbd0a29b7baa968933d7"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy/16.1.0/chaquopy-16.1.0-3.10-arm64-v8a.so",
+    "sha256": "4ee5efd587aa3a59db5b3e2ed8cb3c4541f9ab5bc809b5d87dcc4ce3f0eb4353"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy/16.1.0/chaquopy-16.1.0-3.10-x86_64.so",
+    "sha256": "25e45e7602abb5b591c8018b8962c966dc7ad618ecdc5d19e6ca1a9ec7580f63"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy_java/16.1.0/chaquopy_java-16.1.0.jar",
+    "sha256": "670a08cbe53b22130b1c3d2ddd4b79fd667aa70cf0a9e9ba6493106613fdecf6"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libcxx/chaquopy_libcxx-180000-0-py3-none-android_24_arm64_v8a.whl",
+    "sha256": "811547210b01eefb0fb850fd35bd27b53a00a76b9466b8c03e049b7e8175004b"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libcxx/chaquopy_libcxx-180000-0-py3-none-android_24_x86_64.whl",
+    "sha256": "dd56e48a66d08e352a1aacb6e3e9ff50788ae1b140b30bbd33d8bbb6854390c4"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libgfortran/chaquopy_libgfortran-4.9-0-py3-none-android_21_arm64_v8a.whl",
+    "sha256": "0b4caed1147f2a19707d4ba730afea57f7b8f2d8c046d8a48cf49377741c4604"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libgfortran/chaquopy_libgfortran-4.9-0-py3-none-android_21_x86_64.whl",
+    "sha256": "375b3f8949f1826a969586fa529178f469f5e86565896be201264cf7faa35ee8"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libjpeg/chaquopy_libjpeg-1.5.3-1-py3-none-android_21_arm64_v8a.whl",
+    "sha256": "5555be57a2633fb5a3c0c810e89c8b705c471e3dabd95aa596fc7fdd48322728"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libjpeg/chaquopy_libjpeg-1.5.3-1-py3-none-android_21_x86_64.whl",
+    "sha256": "0ae61fe258eb17a34e66fb6b1c233eb6c5e6a8854e0900a1806422e9f5625a86"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libpng/chaquopy_libpng-1.6.34-1-py3-none-android_21_arm64_v8a.whl",
+    "sha256": "e85448712d56821f5f4aa6909d1a79d2323e6c2038032fe4581dad3739afb551"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libpng/chaquopy_libpng-1.6.34-1-py3-none-android_21_x86_64.whl",
+    "sha256": "c5f67379746ccd2094f241f1a3565fac345f357c9190b9b375ea71bffca39d79"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-openblas/chaquopy_openblas-0.2.20-5-py3-none-android_21_arm64_v8a.whl",
+    "sha256": "1e8e67a4f9e2fcde384890678bafbf7ffefe7b2cb4887e5c2996ba7607f4324c"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-openblas/chaquopy_openblas-0.2.20-5-py3-none-android_21_x86_64.whl",
+    "sha256": "6b258351c0ce1229f71057808f51117ab96c291d3ef1887a92e1d5fb75d319be"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/gradle/16.1.0/gradle-16.1.0-sources.jar",
+    "sha256": "a2ea9d010a15788d641794c0466d18d2e1706661debab2ea1415a47cbb856e92"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/libchaquopy_java/16.1.0/libchaquopy_java-16.1.0-3.10-arm64-v8a.so",
+    "sha256": "9733e423b6c82a6ef2432fc650c26323e1c898c5039ccfbfda8691359539c1f5"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/libchaquopy_java/16.1.0/libchaquopy_java-16.1.0-3.10-x86_64.so",
+    "sha256": "bf6473edbc850f3c285e6a9a3624789ee8f7536e2508cc1b705a0fef71b9646b"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/numpy/numpy-1.26.2-0-cp310-cp310-android_21_arm64_v8a.whl",
+    "sha256": "faa4bc08359820b2c3ba79bc60545c9bc4cd02f120da9fab5988bd1881865603"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/numpy/numpy-1.26.2-0-cp310-cp310-android_21_x86_64.whl",
+    "sha256": "4cc066d3206b95b60d6a44198c803444a8562e28b76a6dc31b219abf5212e524"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar",
+    "sha256": "04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/opencv-python/opencv_python-4.5.1.48-2-cp310-cp310-android_24_arm64_v8a.whl",
+    "sha256": "65a9eda4a0ec70a2ea181afb8eb16d71d91d5ff4547d4c51166a0803a338f425"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/opencv-python/opencv_python-4.5.1.48-2-cp310-cp310-android_24_x86_64.whl",
+    "sha256": "0832dbca94853f9123795d725d51ec7877d4fb16743b6327422106baa6b065c7"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.10.15-1/target-3.10.15-1-arm64-v8a.zip",
+    "sha256": "fa9e3a0044a69c6743edd3c65d7a30ddfe75b7a2eee3cfd7e13b05ac40b51e66"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.10.15-1/target-3.10.15-1-stdlib-pyc.zip",
+    "sha256": "f8aaebc008fcb96f5c2fa20bb202fd77463e8ff79b1f4db5d6d74d27c9036a49"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.10.15-1/target-3.10.15-1-x86_64.zip",
+    "sha256": "7f5ec0d71a8da3e7abebcfd9b178e04a54a10b51e273a70d65b9d92f94e9f1f6"
+  }
+]

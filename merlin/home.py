@@ -1,0 +1,303 @@
+"""Home and workshop controls on the normalized game screen."""
+
+from pathlib import Path
+import json
+import re
+import cv2
+import numpy as np
+from recognition import (
+    Hit,
+    Observation,
+    DISMISS,
+    EXIT,
+    crop,
+    match_template,
+    read_image,
+)
+
+WISH = "愿望单"
+CRAFT = {"锻造工坊": "开始锻造", "厨房": "开始烹饪", "炼金工坊": "开始炼金"}
+RAW = ("冶炼", "精炼", "加工")
+SHORT = "资源不足"
+ENOUGH = "已足够提交"
+HALO = "光环助手"
+OPTIONS = "光环设置"
+ATLAS = (
+    Path(__file__).resolve().parents[1]
+    / "resources/scenes/d922a2c3003e4bcbbef1797f53e4a923"
+)
+
+
+class HomeVision:
+    def __init__(self):
+        self.data = {}
+        self.progress_cache = None
+        self.reader = None
+        if ATLAS.is_dir():
+            for entry in json.loads((ATLAS / "labels.json").read_text("utf8"))["items"]:
+                self.data[entry["name"]] = (
+                    entry["box"],
+                    read_image(ATLAS / entry["file"]),
+                )
+
+    def hit(self, f, key, area=None, threshold=0.86, name=None):
+        if key not in self.data:
+            return None
+        (x, y, w, h), pic = self.data[key]
+        if area is None:
+            left, top = max(0, x - 8), max(0, y - 8)
+            area = (left, top, min(720, x + w + 8) - left, min(1280, y + h + 8) - top)
+        score, box = match_template(f, pic, area)
+        if score >= threshold:
+            return Hit(name or key, score, threshold, box, ("操作按钮",))
+
+    def text(self, img):
+        if self.reader is None:
+            from rapidocr_onnxruntime import RapidOCR
+
+            self.reader = RapidOCR(
+                use_text_det=False, use_angle_cls=False
+            ).text_recognizer
+        result = self.reader([img])[0]
+        if not result or result[0][1] < 0.60:
+            return ""
+        return result[0][0].strip().replace(" ", "")
+
+    def free_hourglass(self, f):
+        """Return 0 for a diamond, None for an unreadable price. Never infer free from absence."""
+        if f.shape[:2] != (1280,720):
+            return None
+        if self.hit(f,"付费钻石",threshold=.77):
+            return 0
+        if not self.hit(f,"免费标志",threshold=.84):
+            return None
+        if self.hit(f,"免费三次",threshold=.96):
+            return 3
+        for x,y,w,h in ((621,973,37,23),(620,971,45,27)):
+            value=self.text(f[y:y+h,x:x+w])
+            if re.fullmatch(r"[xX×][123]",value):
+                return int(value[1])
+        return None
+
+    def speed(self, f):
+        if self.hit(f, "满速", threshold=0.97):
+            return 15.0
+        s = self.text(f[540:620, 250:470])
+        m = re.fullmatch(r"[Xx×]?([0-9]{1,2}(?:[.,][0-9]+)?)", s)
+        if m:
+            value = float(m[1].replace(",", "."))
+            if 0 < value <= 15:
+                return value
+        return None
+
+    def bubble(self, f):
+        # Edge labels are narrow. The round control may be anywhere on the screen.
+        for x in (0, 640):
+            hit = self.hit(f, "光环贴边", (x, 0, 80, 1280), 0.91)
+            if hit:
+                return hit
+        if "光环球" not in self.data:
+            return None
+        small = cv2.resize(f, (360, 640), interpolation=cv2.INTER_AREA)
+        tpl = cv2.resize(self.data["光环球"][1], (35, 38), interpolation=cv2.INTER_AREA)
+        score, (x, y, _, _) = match_template(small, tpl, (0, 0, 360, 640))
+        if score >= 0.74:
+            left, top = max(0, x * 2 - 5), max(0, y * 2 - 5)
+            return self.hit(
+                f, "光环球", (left, top, min(82, 720 - left), min(88, 1280 - top)), 0.80
+            )
+        return None
+
+    def panel(self, f):
+        if self.hit(f, HALO) and self.hit(f, "设置"):
+            return HALO
+        if self.hit(f, "功能设置") and self.hit(f, "隐藏图标"):
+            return OPTIONS
+        return None
+
+    def inspect(self, f, *, chase_result=False):
+        if f.shape[:2] != (1280, 720) or not self.data:
+            return None
+
+        def page(name, *hits):
+            data = [h for h in hits if h]
+            return Observation(
+                name, [(name, len(data), min(h.score for h in data))], data, []
+            )
+
+        def dismiss(hit, title):
+            hint = Hit(DISMISS, hit.score, hit.threshold, hit.box, ("操作按钮",))
+            return Observation(
+                None, [], [hint], [], dismiss_hint=hint, context_note=title
+            )
+
+        match = lambda *a, **kw: self.hit(f, *a, **kw)
+        start = match("马上启程", threshold=0.92)
+        if start:
+            return dismiss(start, "马上启程")
+        if match("赛季战区") and match("战区分组"):
+            # Tap the dark margin below the modal, never a visible menu item.
+            return dismiss(
+                Hit(DISMISS, 1, 0.9, (316, 1045, 88, 44), ("操作按钮",)), "战区分组"
+            )
+        for key, anchor in (("厅堂首次关闭", "新赛季养成"), ("招募关闭", "招募开启")):
+            hint = match(key, threshold=0.91)
+            if hint and match(anchor):
+                return dismiss(hint, key)
+        chase = match("迷梦追猎")
+        if chase:
+            return page(
+                "迷梦追猎", chase, match("五连追猎"), match("追猎退出", name=EXIT)
+            )
+        form = match("迷梦追猎布阵")
+        if form:
+            return page(
+                "迷梦追猎布阵",
+                form,
+                match("跳过战斗"),
+                match("追猎布阵退出", name=EXIT),
+            )
+        stats = match("追猎统计") if chase_result else None
+        if stats and (close := match("追猎关闭", name=EXIT)):
+            return page("迷梦追猎战斗结束", stats, close)
+        short = match(SHORT, (145, 370, 430, 300))
+        if short:
+            return page(SHORT, short, match("前往", (527, 565, 138, 320)))
+        enough = match("库存已足够")
+        if enough:
+            return page(ENOUGH, enough, match("前往愿望单"))
+        title = match("愿望单标题")
+        if title and match("愿望单需求", (84, 485, 244, 240)):
+            # The numerator is earned progress. The denominator changes after claims.
+            done = match("愿望完成", threshold=0.91)
+            reward = match("奖励宝箱")
+            seventy = match("进度七十", (66, 96, 52, 28), 0.93)
+            # A red/orange full bar is necessary for a 70-point claim.
+            # Always exclude the denominator from the template search.
+            if not done and reward and not seventy and f[106, 145, 2] > 195:
+                digits = f[97:122, 58:150]
+                cached = self.progress_cache
+                if cached is None or not np.array_equal(cached[0], digits):
+                    self.progress_cache = (digits.copy(), self.text(digits))
+                if re.match(r"70[/／]", self.progress_cache[1]):
+                    seventy = Hit("进度七十", 1, 0.9, (65, 98, 82, 24), ("状态",))
+            claim = (
+                Hit("领取奖励", 1, 0.9, reward.box, ("操作按钮",))
+                if seventy and reward
+                else None
+            )
+            return page(
+                WISH,
+                title,
+                done,
+                claim,
+                match("一键选择", (300, 960, 245, 184)),
+                match("交付", (327, 960, 170, 184)),
+                match("愿望退出", name=EXIT),
+            )
+        if match("获得材料") and match("材料减号"):
+            for name in RAW:
+                make = match(name)
+                if make:
+                    # Find the green-bordered quantity thumb, including nonzero values.
+                    band = f[1015:1099, 102:539]
+                    b, g, r = cv2.split(band.astype(np.int16))
+                    mask = ((g - r > 26) & (g - b > 22) & (g > 95)).astype(np.uint8)
+                    contours = cv2.findContours(
+                        mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                    )[0]
+                    thumb = None
+                    for c in contours:
+                        x, y, w, h = cv2.boundingRect(c)
+                        if 54 <= w <= 108 and 36 <= h <= 66:
+                            thumb = Hit(
+                                "数量滑块",
+                                1,
+                                0.9,
+                                (x + 102, y + 1015, w, h),
+                                ("操作按钮",),
+                            )
+                            break
+                    return page(
+                        name,
+                        make,
+                        thumb,
+                        match("零数量", threshold=0.95),
+                        match("材料退出", name=EXIT),
+                    )
+        for name, action in CRAFT.items():
+            title = match(name)
+            if not title:
+                continue
+            make = match(action)
+            b, g, r = cv2.mean(f[1090:1155, 166:225])[:3]
+            auto = match("自动开启" if g - r > 20 and g - b > 20 else "自动未开")
+            return page(
+                name,
+                title,
+                make,
+                match("工坊退出", (0, 1100, 148, 180), name=EXIT),
+                auto,
+                *(match(k, threshold=0.84) for k in ("倍率-1", "倍率-5", "倍率-10")),
+            )
+        return None
+
+
+class HaloSetup:
+    """Run on the existing game frames. Do not grant access to any other app."""
+
+    def __init__(self, target):
+        self.target = target
+        self.done = self.hidden = False
+        self.next_scan = self.wait = self.attempts = self.tries = 0
+        self.last = None
+
+    def step(self, vision, f, now):
+        if self.done or f is None or f.shape[:2] != (1280, 720) or not vision.data:
+            return None
+        if now < self.wait:
+            return False
+        panel = vision.panel(f)
+        if not panel:
+            if self.hidden:
+                self.done = True
+                return None
+            if now < self.next_scan:
+                return None
+            self.next_scan = now + 1.5
+            hit = vision.bubble(f)
+            if not hit:
+                return None
+            if self.tries >= 3:
+                raise RuntimeError("未能展开光环助手，请手动隐藏图标后重试")
+            return hit
+        if panel == OPTIONS:
+            return vision.hit(
+                f, "隐藏图标" if self.last == "设置" or self.hidden else "返回光环"
+            )
+        state = max(
+            (vision.hit(f, k, threshold=-1) for k in ("已开启", "已关闭")),
+            key=lambda h: h.score,
+        )
+        if state.score < 0.94:
+            return False
+        if state.name == "已关闭":
+            return state
+        current = vision.speed(f)
+        if current is None:
+            return False
+        if current == self.target:
+            return vision.hit(f, "设置")
+        return vision.hit(f, "加速" if current < self.target else "减速") or False
+
+    def sent(self, hit, now):
+        self.last = hit.name
+        self.tries += int(hit.name in ("光环球", "光环贴边"))
+        self.attempts += 1
+        if self.attempts > 45:
+            raise RuntimeError("光环倍速未稳定，请检查助手界面")
+        self.wait = now + (
+            0.85 if hit.name in ("设置", "隐藏图标", "光环球", "光环贴边") else 0.32
+        )
+        self.next_scan = self.wait
+        self.hidden = hit.name == "隐藏图标"
