@@ -204,7 +204,7 @@ class IdleRewardsTask(RewardTask):
         if not obs.action_hit(EXIT) or not obs.action_hit("排行榜"):
             return None
         home=vision.home
-        glass=home.hit(frame,"沙漏",threshold=.77)
+        glass=home.hourglass(frame) if hasattr(home,"hourglass") else home.hit(frame,"沙漏",threshold=.77)
         if not self.collected:
             if self.opened>=2:
                 raise TimeoutError("未能打开挂机宝箱")
@@ -224,12 +224,18 @@ class IdleRewardsTask(RewardTask):
                 self.before=count
                 return self.target(obs,"免费快速挂机",glass.box)
             return None
-        if count is None:
+        if count != 0:
             self.previous=None
         if self.uncertain is None:
             self.uncertain=now
         if now-self.uncertain>=4:
-            raise TimeoutError("免费次数未确认或未递减，停止点击沙漏")
+            if not glass:
+                reason = "未定位到沙漏"
+            elif count is None:
+                reason = "未能识别沙漏下方的免费标志和次数"
+            else:
+                reason = f"沙漏免费次数未按预期递减（上次 ×{self.last_free}，当前 ×{count}）"
+            raise TimeoutError(reason + "，停止点击沙漏")
 
     def on_action(self,obs,action,frame,now):
         if action=="打开挂机宝箱":

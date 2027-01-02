@@ -9,9 +9,8 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app/src/main/python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from phone_device import AdbDevice, RECHECK_LIMIT, RECHECK_MS
+from android.app.src.main.python.phone_device import AdbDevice, RECHECK_LIMIT, RECHECK_MS
 from merlin.overlay import EDGE_HINT, edge_target
 
 
@@ -172,12 +171,40 @@ class FreshTest(unittest.TestCase):
         self.bridge.gesture.assert_not_called()
 
     def test_free_price_changes_before_fast_tap(self):
+        from merlin.home import HomeVision
+        self.vision.home = HomeVision()
+        for key in ("沙漏","免费三次"):
+            (x,y,w,h), patch = self.vision.home.data[key]
+            self.image[160+y:160+y+h,x:x+w] = patch
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.assertEqual(self.vision.home.free_hourglass(self.frame), 3)
         self.image[160 + 983, 632] = 0
         self.bridge.refreshFrame.return_value = encode(self.image)
         self.bridge.frameAge.side_effect = [25, 55]
         self.assertFalse(self.dev.tap((609,909,62,53), label="挂机关卡 · 免费快速挂机"))
         self.bridge.refreshFrame.assert_called_once_with(7)
         self.bridge.gesture.assert_not_called()
+
+    def test_free_price_ignores_glow_but_vetoes_diamond(self):
+        from merlin.home import HomeVision
+        self.vision.home = HomeVision()
+        for key in ("沙漏","免费三次"):
+            (x,y,w,h), patch = self.vision.home.data[key]
+            self.image[160+y:160+y+h,x:x+w] = patch
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.image[160+976:160+994,591:600] = (80,245,255)
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.bridge.frameAge.side_effect = [25,55]
+        self.assertTrue(self.dev.tap((609,909,62,53), label="挂机关卡 · 免费快速挂机"))
+        self.frame = self.dev.read(self.vision)
+        (x,y,w,h), diamond = self.vision.home.data["付费钻石"]
+        self.image[160+y:160+y+h,x:x+w] = diamond
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.bridge.frameAge.side_effect = [25,55]
+        self.assertFalse(self.dev.tap((609,909,62,53), label="挂机关卡 · 免费快速挂机"))
+        self.bridge.gesture.assert_called_once()
 
     def test_gate_reset_between_jobs(self):
         self.dev._skips = RECHECK_LIMIT

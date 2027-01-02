@@ -171,6 +171,7 @@ class AdbDevice:
             result, self.view = vision.screen.prepare(bgr)
         # The task already owns this frame. Do not keep it alive across tasks.
         self._reference = weakref.ref(result)
+        self._free_guard = getattr(getattr(vision, "home", None), "same_free_hourglass", None)
         self.captured = time.monotonic()
         self._describe_layout()
         return result
@@ -272,10 +273,7 @@ class AdbDevice:
                              and cv2.absdiff(before[1030:1117,240:480],after[1030:1117,240:480]).mean() < 9
                              and cv2.absdiff(before[947:973,288:456],after[947:973,288:456]).mean() < 8)
             elif free_tap:
-                # Keep the icon and the entire price row. Ignore sparks around the chest.
-                unchanged = before.shape == after.shape and before.shape[:2] == (1280,720) and cv2.norm(
-                    before[973:996,585:660],after[973:996,585:660],cv2.NORM_INF) <= 12 and cv2.absdiff(
-                    before[908:962,609:671],after[908:962,609:671]).mean()<12
+                unchanged = self._free_guard is not None and self._free_guard(before, after)
             else:
                 unchanged = _same_target(before, after, box, label)
             fresh_age = self.bridge.frameAge(token)

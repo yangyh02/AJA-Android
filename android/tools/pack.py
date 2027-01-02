@@ -124,7 +124,7 @@ def pack_resources(out, root, model, version):
     print("Resource version", version, "scenes", len(scenes.namelist()), "full", len(full.namelist()))
 
 
-def package(out, root, model, version, task_version="20270102.2"):
+def package(out, root, model, version, task_version="20270102.3"):
     assets = out / "assets"
     chaquo = assets / "chaquopy"
     with ZipFile(chaquo / "app.imy", "w", ZIP_DEFLATED) as z:
@@ -194,7 +194,7 @@ if __name__ == "__main__":
     ap.add_argument("--root", type=Path, default=ANDROID.parent)
     ap.add_argument("--ocr-model", type=Path)
     ap.add_argument("--resource-version", default="20270101.6")
-    ap.add_argument("--task-version", default="20270102.2")
+    ap.add_argument("--task-version", default="20270102.3")
     ap.add_argument("--resources-only", action="store_true")
     ap.add_argument("--runtime-only", action="store_true")
     args = ap.parse_args()

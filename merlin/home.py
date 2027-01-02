@@ -63,21 +63,64 @@ class HomeVision:
             return ""
         return result[0][0].strip().replace(" ", "")
 
+    def hourglass(self, f):
+        glass = self.hit(f, "沙漏", threshold=.77)
+        if glass or "沙漏" not in self.data:
+            return glass
+        # The sparkle moves over the base. Match the quieter upper half.
+        (x, y, w, h), icon = self.data["沙漏"]
+        score, box = match_template(f, icon[:32, 4:-4], (x-4, y-8, w+8, 48))
+        if box and score >= .85:
+            return Hit("沙漏", score, .85, (box[0]-4, box[1], w, h), ("操作按钮",))
+
+    def free_mark(self, f):
+        # A diamond excludes the whole action, including during a price transition.
+        if self.hit(f, "付费钻石", threshold=.77):
+            return 0
+        return self.hit(f, "免费标志", threshold=.84)
+
     def free_hourglass(self, f):
         """Return 0 for a diamond, None for an unreadable price. Never infer free from absence."""
         if f.shape[:2] != (1280,720):
             return None
-        if self.hit(f,"付费钻石",threshold=.77):
-            return 0
-        if not self.hit(f,"免费标志",threshold=.84):
-            return None
+        mark = self.free_mark(f)
+        if not mark:
+            return mark
         if self.hit(f,"免费三次",threshold=.96):
             return 3
-        for x,y,w,h in ((621,973,37,23),(620,971,45,27)):
-            value=self.text(f[y:y+h,x:x+w])
-            if re.fullmatch(r"[xX×][123]",value):
+        x, y, w, h = mark.box
+        for area in ((x-5, y-8, 37, 23), (x-6, y-10, 45, 27)):
+            value = self.text(crop(f, area))
+            if re.fullmatch(r"[xX×][123]", value):
                 return int(value[1])
+        # A one-character OCR result has a maximum raw score of 0.5.
+        # Keep the separately verified x, require two matching digit crops.
+        digits = []
+        for margin in (0, 1):
+            patch = crop(f, (x+w+margin, y-7, 17-2*margin, 23))
+            value, score = self.reader([patch])[0][0]
+            value = value.strip()
+            if value not in ("1", "2", "3") or score < .40:
+                return None
+            digits.append(value)
+        if digits[0] == digits[1]:
+            return int(digits[0])
         return None
+
+    def same_free_hourglass(self, before, after):
+        """Recheck the free marker, price and icon immediately before Android taps."""
+        if before.shape != after.shape or after.shape[:2] != (1280, 720):
+            return False
+        mark = self.free_mark(after)
+        if not mark or not self.hourglass(after):
+            return False
+        x, y, w, h = mark.box
+        # Ignore sparks at the far left of the plaque. Keep the complete xN
+        # and the icon's core, even when the surrounding animation is bright.
+        price = np.s_[y-9:y+h+2, x-6:x+w+21]
+        core = np.s_[913:946,612:665]
+        return (cv2.norm(before[price], after[price], cv2.NORM_INF) <= 12
+                and cv2.absdiff(before[core], after[core]).mean() < 16)
 
     def speed(self, f):
         if self.hit(f, "满速", threshold=0.97):

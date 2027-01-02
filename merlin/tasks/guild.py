@@ -200,6 +200,8 @@ class GuildTask(DailyTask):
         # A missing counter must not cause a blind retry or abort the queue.
         if self.search_error:
             reason = self.search_error
+            if self.confirm and self.confirm[0] == SEARCH:
+                reason += f"，上次 {self.confirm[1]} 次，预计剩余 {self.confirm[1]-1} 次"
         elif not search_stable:
             reason = "搜寻次数未连续两帧一致"
         elif self.confirm:

@@ -1,6 +1,42 @@
 """Read only the ticket balance at the upper right of the hunt board."""
 
 
+def _two_ones(ink):
+    """Disambiguate two thin ones before OCR can merge them into a single 1."""
+    import numpy as np
+
+    # Look for two independent upright strokes with a serif at each end.
+    # Only inspect the balance, never a timer or the capacity in the footer.
+    rows = np.flatnonzero(ink.sum(axis=1) >= 4)
+    if not rows.size:
+        return False
+    top, end = int(rows[0]), int(rows[-1])+1
+    if not 15 <= end-top <= 21:
+        return False
+    text = ink[top:end]
+    middle = text[4:-3]
+    middle = middle & (middle.sum(axis=0) >= 3)
+    stems = np.flatnonzero(middle.mean(axis=0) >= .85)
+    groups = np.split(stems, np.flatnonzero(np.diff(stems) > 1)+1)
+    if len(groups) != 2 or any(not 2 <= len(g) <= 5 for g in groups):
+        return False
+    left, right = (g.mean() for g in groups)
+    if not (8 <= right-left <= 15 and abs((right+left)/2-ink.shape[1]/2) <= 3):
+        return False
+    if (middle.sum(axis=1) > len(stems)+2).sum() > 1:
+        return False
+    split = round((left+right)/2)
+    for digit in (text[:, :split], text[:, split:]):
+        width = (digit.any(axis=0)).sum()
+        if not 5 <= width <= 10:
+            return False
+        if digit[:4].sum(axis=1).max() < 4 or digit[-3:].sum(axis=1).max() < 5:
+            return False
+        if not digit[4:-3].any(axis=1).all():
+            return False
+    return True
+
+
 def read_search(reader, frame):
     import re
     import numpy as np
@@ -23,6 +59,11 @@ def read_search(reader, frame):
         return None, box, 0., "右上角搜寻次数被遮挡或未显示"
     left, right = int(columns[0])+6, int(columns[-1])+7
     width = right-left
+    if 12 <= width <= 25 and _two_ones(ink):
+        return 11, box, 1., ""
+    # A gap between two substantial strokes rules out a single 1, even if
+    # the combined span is narrower than the normal two-digit cut-off.
+    separated = width >= 12 and (np.diff(columns) >= 4).any()
     # Separate calls keep the OCR adapter from padding narrow crops back
     # to the full width. Identical inputs use the bounded phone OCR cache.
     areas = [(6, 2, w-6, h-2), (left-4, 1, right+4, h-1),
@@ -50,7 +91,7 @@ def read_search(reader, frame):
         if not re.fullmatch(r"0|[1-9][0-9]?", text):
             continue
         # Reject missing leading digits and hallucinated tens.
-        if (len(text) == 1 and width >= 16) or (len(text) == 2 and width <= 13):
+        if (len(text) == 1 and (width >= 16 or separated)) or (len(text) == 2 and width <= 13):
             continue
         # The recognizer includes one blank in its denominator.
         quality = min(1., score*(len(text)+1)/len(text))
@@ -61,4 +102,5 @@ def read_search(reader, frame):
         if len(votes) == 1 and len(readings) >= 2 and max(readings) >= .85:
             return int(text), box, max(readings), ""
     reason = "右上角搜寻次数读数冲突" if len(votes) > 1 else "右上角搜寻次数未读清"
+    reason += f"（字宽 {width}，候选 {','.join(votes) or '无'}）"
     return None, box, 0., reason
