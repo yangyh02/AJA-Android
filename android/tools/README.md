@@ -4,13 +4,13 @@
 
 ## GitHub 发布约定
 
-公开仓库为 [yangyh02/AJA-Android](https://github.com/yangyh02/AJA-Android)。只发布用户所需附件。正式版示例为 `v1.0.3` 与 `AJA-1.0.3.apk`。APK 标签为 v 加文件中的版本号。提升应用版本时一起更新 AndroidManifest 的 versionCode 和 versionName。内置任务版本由 pack.py 的 --task-version 写入，资源版本由 --resource-version 写入。
+公开仓库为 [yangyh02/AJA-Android](https://github.com/yangyh02/AJA-Android)。只发布用户所需附件。正式版示例为 `v1.0.4` 与 `AJA-1.0.4.apk`。APK 标签为 v 加文件中的版本号。提升应用版本时一起更新 AndroidManifest 的 versionCode 和 versionName。内置任务版本由 pack.py 的 --task-version 写入，资源版本由 --resource-version 写入。
 
 后续第一次发布独立组件时创建专用预发布标签 `packs-v1`，以后维护同一条 Release。只上传有变化的已签名附件。每次提高对应组件的数字版本，文件名的版本必须和包内 version.txt 一致，不覆盖同名旧版。更新器扫描最近 100 条 Release，读取此标签，不读取 main 分支。及时清理不再需要的历史附件，避免索引超过 2 MiB。
 
 | 产物 | 签名工具 -Kind | 上传名示例 |
 | --- | --- | --- |
-| 任务逻辑 | tasks | AJA-tasks-20270101.8.ajatask |
+| 任务逻辑 | tasks | AJA-tasks-20270102.2.ajatask |
 | 场景和模板 | scenes | AJA-scenes-20270101.7.ajares |
 | 模型及场景 | full | AJA-full-20270101.7.ajares |
 
@@ -20,7 +20,7 @@
 
 客户端只识别标签和文件名一致、已经公开的正式版 APK。草稿、预发布和带 `-test` 后缀的安装包不会触发更新提示。`packs-v1` 使用独立规则，允许预发布。
 
-默认打开当前版本对应的 GitHub 发布页。完成平台接入并核对镜像版本、文件摘要后，在该正式版的 GitHub Release 正文中单独写一行下方格式的 Markdown，将示例中的 `YOUR_RID` 替换成平台分配的安卓项目标识。平台尚未同步或已停用时省略这一行。
+1.0.4 起，用户点击「检查更新」后直接从 GitHub 下载新版 APK。需提供有效的 GitHub 文件摘要、同包名及同签名，versionCode 必须递增，versionName 必须与发布标签对应。手动下载仍可打开发布页。完成平台接入并核对镜像版本、文件摘要后，在该正式版的 GitHub Release 正文中单独写一行下方格式的 Markdown，将示例中的 `YOUR_RID` 替换成平台分配的安卓项目标识。平台尚未同步或已停用时省略这一行。
 
 ~~~markdown
 [Mirror 酱高速下载](https://mirrorchyan.com/zh/projects?rid=YOUR_RID&source=aja_android_release)
@@ -33,7 +33,7 @@
 首次生成签名后，在同一 Windows 用户下用 `-Release` 构建。请保管好原签名。正式版与测试版签名不同，不能直接覆盖安装。正式版后续更新必须沿用原签名。
 
 ~~~powershell
-python -B android/tools/pack.py --resource-version 20270101.6 --task-version 20270101.7
+python -B android/tools/pack.py --resource-version 20270101.6 --task-version 20270102.1
 powershell.exe -NoProfile -File .\android\build.ps1 -AssetsDir android/reference -Release
 ~~~
 
@@ -89,7 +89,7 @@ powershell.exe -NoProfile -File .\android\tools\sign-resources.ps1 -Release -Kin
 从 0.2.17 测试版开始，已有任务的流程和导航可独立发布。首次构建后，在源码根目录使用同一套构建环境，递增 `--task-version`。下面的版本号仅为示例。
 
 ~~~powershell
-python -B android/tools/pack.py --resource-version 20270101.6 --task-version 20270101.8
+python -B android/tools/pack.py --resource-version 20270101.6 --task-version 20270102.2
 powershell.exe -NoProfile -File .\android\tools\sign-resources.ps1 -Release -Kind tasks
 ~~~
 

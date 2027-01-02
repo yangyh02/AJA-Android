@@ -2,6 +2,13 @@ import json
 import time
 from collections import deque
 from pathlib import Path
+try:
+    from merlin.overlay import EDGE_HINT, MAX_TRIES, EdgeRecovery
+except ModuleNotFoundError as exc:
+    # A signed navigation update can also run inside a pre-1.0.4 engine.
+    if exc.name != "merlin.overlay":
+        raise
+    EDGE_HINT = EdgeRecovery = None
 from recognition import (
     ARENA,
     ARENA_FIGHT,
@@ -15,6 +22,7 @@ from recognition import (
     LINEUP,
     BATTLE_SCENES,
     NO_GENERIC_EXIT,
+    Hit, FLIP, RACE_EVENT, OTHER_EVENT, CHASE_FORM, TRIAL_SWEEP, SWEEP,
     MANUAL_BATTLE,
     MONTHLY,
     OPPONENT,
@@ -35,6 +43,10 @@ from recognition import (
     REGULAR_MENU,
     directory_page,
 )
+
+EDGE_PROTECTED = NO_GENERIC_EXIT | {
+    CHASE_BUY, CHASE_FORM, TRIAL_SWEEP, SWEEP, FLIP, RACE_EVENT, OTHER_EVENT,
+}
 
 
 # Navigation edges are reversible. Other actions must opt in by scene, never
@@ -106,6 +118,8 @@ class Navigator:
         self.resuming = False
         self.resume_trial_form = False
         self.trial_active = False
+        self.edges = EdgeRecovery() if EdgeRecovery else None
+        self.last_known = None
 
     @property
     def expected(self):
@@ -126,6 +140,10 @@ class Navigator:
 
     def submitted(self, obs, action, now=0):
         self.retry_box = self.unexpected = None
+        if self.edges and obs.dismiss_hint and obs.dismiss_hint.name == EDGE_HINT:
+            self.edges.sent()
+        elif self.edges and obs.scene and not obs.dismiss_hint:
+            self.edges.reset()
         if obs.scene == DISCONNECTED:
             # Reconnection can return to the interrupted page or to login.
             # Drop the old route, including any permission to retry an old tap.
@@ -140,6 +158,7 @@ class Navigator:
             self.resuming = True
             return
         if obs.scene and not obs.dismiss_hint and obs.scene != LOADING:
+            self.edge_used = False
             self.previous, self.action = obs.scene, action
             key = obs.scene, action
             edges = self.graph.get(obs.scene, {})
@@ -211,6 +230,9 @@ class Navigator:
         return action
 
     def retry_note(self, obs, action):
+        if self.edges and obs.dismiss_hint and obs.dismiss_hint.name == EDGE_HINT:
+            x, y, w, h = obs.dismiss_hint.box
+            return f" · 第 {len(self.edges.tried)+1}/{MAX_TRIES} 处 ({x+w//2}, {y+h//2})"
         if not obs.dismiss_hint and self.retry_key and self.retry_key[0] == obs.scene:
             if self.retry_key[1] != action:
                 return f" · 原动作{self.retry_key[1]}未生效，已重新规划"
@@ -276,6 +298,22 @@ class Navigator:
             nearby_scenes=nearby,
             check_known=self.needs_recovery,
         )
+        # The recognizer has already tried normal scenes, recovery matching,
+        # close prompts and back arrows. Never replace an existing decision.
+        if obs.scene and obs.scene != LOADING and not obs.dismiss_hint:
+            self.last_known = obs.scene
+        if (self.edges and not obs.scene and not obs.dismiss_hint
+                and not obs.context_note and not obs.candidates
+                and not any(h.accepted for h in obs.elements)
+                and self.last_known not in EDGE_PROTECTED
+                and self.previous not in EDGE_PROTECTED
+                and not (self.action and self.expected & EDGE_PROTECTED)):
+            box = self.edges.locate(frame)
+            if box:
+                obs.dismiss_hint = Hit(EDGE_HINT, 1., 1., box, ("操作按钮",))
+                obs.elements.append(obs.dismiss_hint)
+        elif self.edges:
+            self.edges.interrupt()
         if obs.scene == DISCONNECTED:
             self.unexpected = self.retry_box = None
             return obs
@@ -507,7 +545,7 @@ class TransitionGuard:
         """Only a stable recognized close hint is actionable on an unknown layer."""
         hit = obs.action_hit(EXIT)
         back = hit and hit.name == BACK_HINT
-        if back:
+        if back or (hit and hit.name == EDGE_HINT):
             reward_chain = False
         if not hit or self.attempts >= (12 if reward_chain else 3):
             return None

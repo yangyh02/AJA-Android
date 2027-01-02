@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 /** User-controlled task dashboard, settings and local logs. */
 public final class MainActivity extends Activity {
     private static final int SHARE = 11, NOTIFY = 12;
+    private static final int SAVE_SPONSOR = 13, SAVE_AND_WECHAT = 14;
     static final int PAPER = 0xffeddfc5, CREAM = 0xfffff2d8, INK = 0xff482e26;
     static final int ACCENT = 0xff8b3e2d, GOLD = 0xffffd68f, GREEN = 0xff315847, MUTED = 0xff795840;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -46,6 +47,7 @@ public final class MainActivity extends Activity {
     private UpdatePanel updates;
     private LinearLayout dashboard;
     private boolean resourcesBusy;
+    private boolean savingSponsor;
     private final Button[] tabs = new Button[4];
     private final ScrollView[] pages = new ScrollView[4];
     private TaskBoard board;
@@ -414,7 +416,11 @@ public final class MainActivity extends Activity {
     }
 
     private void sponsor() {
-        try (InputStream input=getAssets().open("sponsor_qrcode.png")) {
+        if (savingSponsor) {
+            Toast.makeText(this,"正在保存赞助码…",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try (InputStream input=getAssets().open(SponsorImage.ASSET)) {
             Bitmap qr=BitmapFactory.decodeStream(input);
             if (qr==null) throw new IOException();
             ScrollView scroll=new ScrollView(this);
@@ -425,9 +431,57 @@ public final class MainActivity extends Activity {
             image.setContentDescription("作者赞助收款码");
             scroll.addView(image,new ScrollView.LayoutParams(-1,-2));
             new AlertDialog.Builder(this).setTitle("赞助启程助手")
-                    .setMessage("AJA 免费开源。赞助完全自愿，感谢你的支持。")
-                    .setView(scroll).setPositiveButton("关闭",null).show();
+                    .setMessage("AJA 免费开源。赞助完全自愿，感谢你的支持。\n保存后，在微信「扫一扫」中点「相册」，选择赞助码。")
+                    .setView(scroll)
+                    .setNeutralButton(Build.VERSION.SDK_INT >= 29 ? "保存到相册" : "保存图片",
+                            (d,which) -> saveSponsor(false))
+                    .setNegativeButton("关闭",null)
+                    .setPositiveButton("保存并打开微信",(d,which) -> saveSponsor(true)).show();
         } catch(IOException e) { note("赞助图片加载失败"); }
+    }
+
+    private void saveSponsor(boolean openWechat) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            writeSponsor(null,openWechat);
+            return;
+        }
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/png").putExtra(Intent.EXTRA_TITLE,SponsorImage.NAME);
+        try { startActivityForResult(picker,openWechat ? SAVE_AND_WECHAT : SAVE_SPONSOR); }
+        catch (android.content.ActivityNotFoundException | SecurityException e) {
+            note("无法打开文件选择器，请截图保存赞助码。");
+        }
+    }
+
+    private void writeSponsor(Uri destination, boolean openWechat) {
+        savingSponsor=true;
+        worker.execute(() -> {
+            try {
+                SponsorImage.write(getApplicationContext(),destination);
+            } catch (IOException | RuntimeException error) {
+                ui.post(() -> sponsorResult("保存失败，请检查可用空间或截图保存赞助码。",false));
+                return;
+            }
+            String message=destination==null ? "赞助码已保存到相册「AJA」" : "赞助码已保存";
+            ui.post(() -> sponsorResult(message,openWechat));
+        });
+    }
+
+    private void sponsorResult(String message, boolean openWechat) {
+        savingSponsor=false;
+        if (isFinishing() || isDestroyed()) return;
+        if (openWechat && foreground) {
+            try {
+                Intent wechat=getPackageManager().getLaunchIntentForPackage("com.tencent.mm");
+                if (wechat!=null) {
+                    startActivity(wechat);
+                    message="已保存，请在微信「扫一扫」中点「相册」";
+                } else message+="，未找到微信。";
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                message+="，请手动打开微信。";
+            }
+        }
+        Toast.makeText(getApplicationContext(),message,Toast.LENGTH_LONG).show();
     }
 
     private void about(LinearLayout page) {
@@ -839,6 +893,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
+        if (request == SAVE_SPONSOR || request == SAVE_AND_WECHAT) {
+            if (code == RESULT_OK) {
+                Uri uri=data==null ? null : data.getData();
+                if (uri!=null && "content".equals(uri.getScheme())) writeSponsor(uri,request==SAVE_AND_WECHAT);
+                else note("未获得可用的保存位置。");
+            }
+            return;
+        }
         if (code != RESULT_OK || data == null) {
             if (request == SHARE) cancelRequest("已取消屏幕共享。");
             return;

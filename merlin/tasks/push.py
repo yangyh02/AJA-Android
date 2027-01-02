@@ -478,6 +478,7 @@ def run(args, settings, log=print, control=None):
         args.mode, levels, args.failures, settings.get("skip_manual", True)
     )
     yield_at = getattr(args, "yield_at", None)
+    task.navigator.edges = getattr(device, "edge_recovery", task.navigator.edges)
     vision = getattr(type(device), "recognizer", Recognizer)(ROOT, BASE / "templates")
     if not vision.examples:
         raise ValueError("缺少场景识别资源，请将 AJA 完整包重新解压到新文件夹")

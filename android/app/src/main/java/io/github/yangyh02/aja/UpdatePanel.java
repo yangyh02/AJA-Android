@@ -14,16 +14,18 @@ final class UpdatePanel {
     private final MainActivity ui;
     private final TextView message, versions;
     private final Button check, apk, install;
-    private GithubUpdates offered;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private boolean checking;
-    private int generation;
+    private volatile boolean closed;
     private GithubUpdates.AppRelease available;
+    private File installer;
+    private Runnable pending;
+    private List<File> staged;
 
     UpdatePanel(MainActivity ui, LinearLayout box, TextView versions) {
         this.ui = ui;
         this.versions = versions;
-        message = ui.text(box, "点「检查更新」查看可用版本，确认后再下载。", 14, MainActivity.MUTED, false);
+        message = ui.text(box, "点「检查更新」后才会联网并下载新版本。任务和资源在空闲时生效，应用安装需你确认。", 14, MainActivity.MUTED, false);
         LinearLayout row = new LinearLayout(ui);
         box.addView(row);
         check = ui.button(row, "检查更新", v -> checkVersions());
@@ -31,7 +33,7 @@ final class UpdatePanel {
         apk.setVisibility(View.GONE);
         LinearLayout components = new LinearLayout(ui);
         box.addView(components);
-        install = ui.button(components, "下载并安装所列组件", v -> installPacks());
+        install = ui.button(components, "安装新版", v -> installApk());
         install.setVisibility(View.GONE);
     }
 
@@ -58,106 +60,117 @@ final class UpdatePanel {
         }
     }
 
-    private void showRelease(int ticket, GithubUpdates.AppRelease release) {
-        if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
+    private void installApk() {
+        if (checking || !ui.updateIdle() || installer == null) return;
+        if (!installer.isFile()) {
+            install.setVisibility(View.GONE);
+            message.setText("下载缓存已清理，请重新检查更新。");
+            return;
+        }
+        try { ui.startActivity(ApkProvider.install(installer)); }
+        catch (ActivityNotFoundException | SecurityException e) {
+            message.setText("无法打开系统安装器。请允许 AJA 安装应用，或点「手动下载」使用浏览器。");
+        }
+    }
+
+    private void showRelease(GithubUpdates.AppRelease release) {
         available = release;
-        apk.setText(release == null ? "查看正式版" : "下载 " + release.version);
+        apk.setText(release == null ? "查看正式版" : "手动下载");
         apk.setVisibility(View.VISIBLE);
     }
 
     void refresh() {
-        boolean idle = ui.updateIdle() && !checking;
-        check.setEnabled(idle);
-        install.setEnabled(idle && offered != null);
-    }
-
-    private String appHint(GithubUpdates plan) {
-        return plan.apk == null ? "\n应用已是最新正式版。" : "\n发现新版应用 " + plan.apk.version + "，请手动安装。";
+        boolean idle = ui.updateIdle();
+        check.setEnabled(idle && !checking);
+        install.setEnabled(idle && !checking && installer != null);
+        // Only a user-initiated download can stage local files. A refresh
+        // never queries an index, starts a download, or opens the installer.
+        if (idle && pending != null && ResourceStore.busy.compareAndSet(false, true)) {
+            Runnable apply = pending;
+            pending = null;
+            staged = null;
+            message.setText("正在验证任务和资源签名并运行自检…");
+            network.execute(apply);
+        }
     }
 
     private void checkVersions() {
-        if (checking || !ui.updateIdle()) return;
+        if (closed || checking || !ui.updateIdle()) return;
         checking = true;
-        offered = null;
+        installer = null;
         install.setVisibility(View.GONE);
         apk.setVisibility(View.GONE);
         refresh();
-        int ticket = ++generation;
         message.setText("正在检查 GitHub…");
         network.execute(() -> {
+            ResourceStore store;
+            GithubUpdates plan;
             try {
-                ResourceStore store = new ResourceStore(ui.getApplicationContext());
-                GithubUpdates plan = store.plan(GithubUpdates.index());
-                ui.runOnUiThread(() -> {
-                    if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
-                    showRelease(ticket, plan.apk);
-                    StringBuilder text = new StringBuilder();
-                    if (plan.packs.isEmpty()) text.append("任务和识别资源已是最新。");
-                    else {
-                        offered = plan;
-                        long bytes = 0;
-                        for (GithubUpdates.Pack pack : plan.packs) {
-                            text.append(pack.label()).append('\n');
-                            bytes += pack.size;
-                        }
-                        text.append(String.format(Locale.CHINA, "下载大小约 %.2f MB", bytes / 1048576.0));
-                        install.setVisibility(View.VISIBLE);
-                    }
-                    finish(ticket, text + appHint(plan));
-                });
+                store = new ResourceStore(ui.getApplicationContext());
+                plan = store.plan(GithubUpdates.index());
             } catch (Exception | LinkageError | OutOfMemoryError e) {
                 ui.runOnUiThread(() -> {
-                    showRelease(ticket, null);
-                    finish(ticket, "检查失败，仍可使用当前版本或手动查看正式版。");
+                    if (closed) return;
+                    showRelease(null);
+                    finish("检查失败，仍可使用当前版本或手动查看正式版。");
                 });
+                return;
             }
-        });
-    }
-
-    private void installPacks() {
-        if (checking || !ui.updateIdle() || offered == null) return;
-        GithubUpdates plan = offered;
-        offered = null;
-        install.setVisibility(View.GONE);
-        checking = true;
-        refresh();
-        int ticket = ++generation;
-        network.execute(() -> {
+            if (closed) return;
+            ui.runOnUiThread(() -> { if (!closed) showRelease(plan.apk); });
+            String hint = "\n" + downloadApp(plan.apk);
+            if (plan.packs.isEmpty()) {
+                ui.runOnUiThread(() -> finish("任务和识别资源已是最新。" + hint));
+                return;
+            }
             List<File> files = new ArrayList<>();
             try {
-                ResourceStore store = new ResourceStore(ui.getApplicationContext());
                 for (GithubUpdates.Pack pack : plan.packs) {
-                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                    ui.runOnUiThread(() -> {
-                        if (ticket == generation && !ui.isDestroyed()) message.setText("正在下载" + pack.label() + "…");
-                    });
+                    if (closed) throw new InterruptedIOException();
+                    progress("正在下载" + pack.label() + "…");
                     File file = File.createTempFile("aja-update-", ".tmp", ui.getCacheDir());
                     files.add(file);
                     GithubUpdates.download(pack, file);
                 }
-                ui.runOnUiThread(() -> ready(ticket, store, plan, files));
+                ui.runOnUiThread(() -> ready(store, plan, files, hint));
             } catch (Exception | LinkageError | OutOfMemoryError e) {
                 remove(files);
-                ui.runOnUiThread(() -> finish(ticket, "下载失败，保留当前版本。请重新检查更新。"));
+                ui.runOnUiThread(() -> finish("组件下载失败，保留原版。请重新检查更新。" + hint));
             }
         });
     }
 
-    private void ready(int ticket, ResourceStore store, GithubUpdates plan, List<File> files) {
-        if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) {
+    private void progress(String text) {
+        ui.runOnUiThread(() -> { if (!closed) message.setText(text); });
+    }
+
+    private String downloadApp(GithubUpdates.AppRelease release) {
+        if (release == null) return "应用已是最新正式版。";
+        String name = "AJA " + release.version;
+        if (release.installer == null) return name + " 缺少有效校验信息，请手动下载。";
+        try {
+            progress("正在获取 " + name + "…");
+            File file = ApkProvider.prepare(ui.getApplicationContext(), release.installer,
+                    n -> progress(n == 100 ? "正在核对安装包签名…" : "正在下载 " + name + "  " + n + "%"));
+            ui.runOnUiThread(() -> {
+                if (closed) return;
+                installer = file;
+                install.setText("安装 " + name);
+                install.setVisibility(View.VISIBLE);
+            });
+            return name + " 已下载并通过校验，请点安装按钮确认。";
+        } catch (Exception | LinkageError | OutOfMemoryError e) {
+            return name + " 下载或校验失败，可重新检查或手动下载。";
+        }
+    }
+
+    private void ready(ResourceStore store, GithubUpdates plan, List<File> files, String hint) {
+        if (closed || ui.isDestroyed() || ui.isFinishing()) {
             remove(files);
-            checking = false;
             return;
         }
-        String hint = appHint(plan);
-        if (!ui.updateIdle() || !ResourceStore.busy.compareAndSet(false, true)) {
-            remove(files);
-            finish(ticket, "任务或自检正在运行，请在空闲时重新检查。" + hint);
-            return;
-        }
-        refresh();
-        message.setText("正在验证签名并运行自检…");
-        network.execute(() -> {
+        staged = files;
+        pending = () -> {
             StringBuilder result = new StringBuilder();
             try {
                 for (int i = 0; i < files.size(); i++) {
@@ -171,12 +184,14 @@ final class UpdatePanel {
                 remove(files);
                 ResourceStore.busy.set(false);
             }
-            ui.runOnUiThread(() -> finish(ticket, result + hint));
-        });
+            ui.runOnUiThread(() -> finish(result + hint));
+        };
+        message.setText("组件已下载，回到 AJA 且空闲时自动应用。" + hint);
+        refresh();
     }
 
-    private void finish(int ticket, String status) {
-        if (ticket != generation || ui.isDestroyed() || ui.isFinishing()) return;
+    private void finish(String status) {
+        if (closed || ui.isDestroyed() || ui.isFinishing()) return;
         checking = false;
         versions.setText(ResourceStore.describe(ui));
         message.setText(status);
@@ -188,7 +203,10 @@ final class UpdatePanel {
     }
 
     void close() {
-        generation++;
+        closed = true;
+        if (staged != null) remove(staged);
+        pending = null;
+        staged = null;
         // Do not remove queued commit work that owns the cross-activity busy flag.
         network.shutdown();
     }

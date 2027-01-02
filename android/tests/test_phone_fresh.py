@@ -10,7 +10,9 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app/src/main/python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from phone_device import AdbDevice, RECHECK_LIMIT, RECHECK_MS
+from merlin.overlay import EDGE_HINT, edge_target
 
 
 class View:
@@ -49,6 +51,35 @@ class FreshTest(unittest.TestCase):
 
     def tap(self):
         return self.dev.tap(self.box, label="好友列表 · 退出")
+
+    def edge_panel(self):
+        self.image[:] = 37
+        self.image[400:1240, 20:700] = 225
+        self.image[1290:1430, 10:170] = 18
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.bridge.frameAge.side_effect = [5, 10]
+        return edge_target(self.frame)[0]
+
+    def test_edge_checks_fresh_frame_even_if_fast(self):
+        box = self.edge_panel()
+        self.image[190:207, 621:638] = 190  # spark on the opposite side
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.assertTrue(self.dev.tap(box, label="未知弹窗 · " + EDGE_HINT))
+        self.bridge.refreshFrame.assert_called_once()
+        self.bridge.gesture.assert_called_once()
+
+    def test_edge_rejects_vanished_panel_or_new_target(self):
+        for vanish in (False, True):
+            box = self.edge_panel()
+            x, y = box[:2]
+            if vanish:
+                self.image[:] = 35
+            else:
+                self.image[160+y:174+y, x:x+14] = 235
+            self.bridge.refreshFrame.return_value = encode(self.image)
+            self.assertFalse(self.dev.tap(box, label="未知弹窗 · " + EDGE_HINT))
+        self.bridge.gesture.assert_not_called()
 
     def test_flip_rechecks_even_fast_frames_and_ignores_card_changes(self):
         self.image[1190:1277,160:560] = (75,165,85)

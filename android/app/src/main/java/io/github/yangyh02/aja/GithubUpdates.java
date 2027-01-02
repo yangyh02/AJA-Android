@@ -25,10 +25,16 @@ final class GithubUpdates {
                 "(?m)^\\[Mirror 酱高速下载\\]\\(https://mirrorchyan\\.com/zh/projects\\?rid="
                 + "([A-Za-z0-9][A-Za-z0-9._-]{0,99})(?:&source=[A-Za-z0-9_-]{1,64})?\\)[ \\t]*$");
         final String version, githubPage, mirrorPage;
+        final Pack installer;
 
-        AppRelease(String version, String notes) {
+        AppRelease(String version, String notes, long size, String digest) {
             this.version = version;
             githubPage = RELEASES + "/tag/v" + version;
+            // Older releases may have no digest. Still offer the trusted release
+            // page but never download an unchecked binary or follow asset URLs.
+            installer = size > 0 && size <= (512L << 20) && digest.matches("sha256:[0-9a-f]{64}")
+                    ? new Pack("apk", version, RELEASES + "/download/v" + version
+                        + "/AJA-" + version + ".apk", digest, size) : null;
             Matcher match = MIRROR.matcher(notes);
             mirrorPage = match.find() ? "https://mirrorchyan.com/zh/projects?rid="
                     + match.group(1) + "&source=aja_android_update" : null;
@@ -75,7 +81,8 @@ final class GithubUpdates {
                     Matcher m = APK.matcher(name);
                     if (m.matches() && tag.equals("v" + m.group(1)) && asset.optLong("size") > 0
                             && older(plan.apk == null ? app : plan.apk.version, m.group(1))) {
-                        plan.apk = new AppRelease(m.group(1), release.optString("body", ""));
+                        plan.apk = new AppRelease(m.group(1), release.optString("body", ""),
+                                asset.optLong("size"), asset.optString("digest", ""));
                     }
                     continue;
                 }
@@ -146,12 +153,42 @@ final class GithubUpdates {
     }
 
     static void download(Pack pack, File dest) throws Exception {
+        download(pack, dest, null);
+    }
+
+    interface Progress { void report(int percent); }
+
+    static void download(Pack pack, File dest, Progress progress) throws Exception {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
-        try (OutputStream out = new DigestOutputStream(new FileOutputStream(dest), sha)) {
+        try (OutputStream out = new DigestOutputStream(new FileOutputStream(dest), sha) {
+            private long received;
+            private int previous;
+            @Override public void write(byte[] data, int off, int len) throws IOException {
+                super.write(data, off, len);
+                if (progress == null) return;
+                received += len;
+                int percent = (int) (received * 100 / pack.size);
+                if (percent > previous) progress.report(previous = percent);
+            }
+        }) {
             fetch(pack.url, out, pack.size);
         }
+        ResourcePack.require(dest.length() == pack.size && digestMatches(pack, sha), "下载不完整或摘要不符");
+    }
+
+    static boolean matches(Pack pack, File file) throws Exception {
+        if (!file.isFile() || file.length() != pack.size) return false;
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        byte[] data = new byte[65536];
+        try (InputStream in = new FileInputStream(file)) {
+            for (int n; (n = in.read(data)) != -1;) sha.update(data, 0, n);
+        }
+        return digestMatches(pack, sha);
+    }
+
+    private static boolean digestMatches(Pack pack, MessageDigest sha) {
         StringBuilder hex = new StringBuilder("sha256:");
         for (byte b : sha.digest()) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
-        ResourcePack.require(dest.length() == pack.size && pack.digest.contentEquals(hex), "下载不完整或摘要不符");
+        return pack.digest.contentEquals(hex);
     }
 }

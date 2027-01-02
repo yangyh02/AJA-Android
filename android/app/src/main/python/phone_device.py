@@ -6,6 +6,7 @@ import weakref
 
 import cv2
 import numpy as np
+from merlin.overlay import EDGE_HINT, EdgeRecovery, verify_edge
 
 ROOT = Path(__file__).resolve().parents[1] / "dataset"
 ADB = Path("android")
@@ -88,6 +89,7 @@ class AdbDevice:
     """Compatibility name for the original task API. Receives a single-use session."""
     def __init__(self, bridge):
         self.bridge = bridge
+        self.edge_recovery = EdgeRecovery()
         self.virtual = getattr(bridge, "isVirtualScreen", lambda: False)()
         self.progress = None
         self.next_diagnostic = 0
@@ -201,7 +203,8 @@ class AdbDevice:
             return False
         free_tap = label.startswith("挂机关卡 · 免费快速挂机")
         flip_tap = label.startswith("任务-翻翻乐 · 翻牌")
-        if age >= RECHECK_MS or free_tap or flip_tap:
+        edge_tap = EDGE_HINT in label
+        if age >= RECHECK_MS or free_tap or flip_tap or edge_tap:
             before = reference()
             if before is None:
                 return self._skip(label, "原画面已释放")
@@ -217,7 +220,15 @@ class AdbDevice:
             rgba = np.frombuffer(raw, np.uint8, offset=16).reshape(self.h, self.w, 4)
             # Use the exact previous mapping. Refitting here could hide a moved button.
             after = self.view.image(cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
-            if flip_tap:
+            if edge_tap:
+                # A blank margin has no template texture. Recheck the whole
+                # panel and the chosen patch, even on the fastest devices.
+                unchanged = verify_edge(before, after, box, self.edge_recovery.reference)
+                if not unchanged:
+                    self.edge_recovery.interrupt()
+                    self.bridge.report("弹窗或外围空白已变化，已取消点击，重新识别")
+                    return False
+            elif flip_tap:
                 # Recheck the footer, even on fast devices. A card event can
                 # cover the board between scene recognition and dispatch.
                 unchanged = (before.shape == after.shape and before.shape[:2] == (1280,720)

@@ -1,6 +1,8 @@
 package io.github.yangyh02.aja;
 import org.json.*;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 public class GithubUpdatesTest {
@@ -23,8 +25,31 @@ public class GithubUpdatesTest {
         for (String current : Arrays.asList("1.0.0", "1.0.1")) {
             GithubUpdates update = GithubUpdates.parse(upgrade.toString(),current,"20270101.6","20270101.6","0");
             check(update.apk.version.equals("1.0.2") && update.packs.isEmpty());
+            check(update.apk.installer.url.equals(GithubUpdates.RELEASES + "/download/v1.0.2/AJA-1.0.2.apk"));
+            check(update.apk.installer.size == 12345);
         }
         check(GithubUpdates.parse(upgrade.toString(),"1.0.2","0","0","0").apk==null);
+        JSONObject next = release("v1.0.4","AJA-1.0.4.apk");
+        JSONArray updateList = new JSONArray().put(next);
+        JSONObject apk = next.getJSONArray("assets").getJSONObject(0);
+        apk.remove("digest");
+        check(plan(updateList).apk.installer == null);
+        check(plan(updateList).apk.githubPage.equals(GithubUpdates.RELEASES + "/tag/v1.0.4"));
+        apk.put("digest","sha256:invalid");
+        check(plan(updateList).apk.installer == null);
+        apk.put("size", 1L << 30).put("digest","sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        check(plan(updateList).apk.installer == null);
+        apk.put("size",3);
+        GithubUpdates.Pack installer = plan(updateList).apk.installer;
+        Path file = Files.createTempFile("aja-test", ".tmp");
+        try {
+            Files.write(file, new byte[]{97,98,99});
+            check(GithubUpdates.matches(installer,file.toFile()));
+            Files.write(file, new byte[]{97,98,90});
+            check(!GithubUpdates.matches(installer,file.toFile()));
+            Files.write(file, new byte[]{97,98});
+            check(!GithubUpdates.matches(installer,file.toFile()));
+        } finally { Files.deleteIfExists(file); }
         JSONArray index = new JSONArray().put(release("v0.2.19-test","AJA-0.2.19-test.apk"))
                 .put(release("packs-v2","AJA-tasks-20270101.1.ajatask"))
                 .put(release("packs-v1","AJA-tasks-20270101.1.ajatask").put("draft",true));

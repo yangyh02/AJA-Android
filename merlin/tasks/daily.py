@@ -250,6 +250,7 @@ class DailyTask:
 def run_task(task, settings, serial, control):
     log = control.log
     device = for_task(control, settings["adb"], serial)
+    task.navigator.edges = getattr(device, "edge_recovery", task.navigator.edges)
     vision = getattr(type(device), "recognizer", Recognizer)(ROOT, ROOT.parent / "templates")
     halo = getattr(control, "halo_setup", None)
     deadline = time.monotonic() + task.initial_timeout
