@@ -4,7 +4,7 @@
 
 ## GitHub 发布约定
 
-公开仓库为 [yangyh02/AJA-Android](https://github.com/yangyh02/AJA-Android)。只发布用户所需附件。正式版示例为 `v1.0.5` 与 `AJA-1.0.5.apk`。APK 标签为 v 加文件中的版本号。提升应用版本时一起更新 AndroidManifest 的 versionCode 和 versionName。内置任务版本由 pack.py 的 --task-version 写入，资源版本由 --resource-version 写入。
+公开仓库为 [yangyh02/AJA-Android](https://github.com/yangyh02/AJA-Android)。只发布用户所需附件。正式版示例为 `v1.0.6` 与 `AJA-1.0.6.apk`。APK 标签为 v 加文件中的版本号。提升应用版本时一起更新 AndroidManifest 的 versionCode 和 versionName。内置任务版本由 pack.py 的 --task-version 写入，资源版本由 --resource-version 写入。
 
 后续第一次发布独立组件时创建专用预发布标签 `packs-v1`，以后维护同一条 Release。只上传有变化的已签名附件。每次提高对应组件的数字版本，文件名的版本必须和包内 version.txt 一致，不覆盖同名旧版。更新器扫描最近 100 条 Release，读取此标签，不读取 main 分支。及时清理不再需要的历史附件，避免索引超过 2 MiB。
 

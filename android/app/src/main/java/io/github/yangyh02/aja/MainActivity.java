@@ -409,7 +409,7 @@ public final class MainActivity extends Activity {
         if (follow) page.post(() -> page.fullScroll(View.FOCUS_DOWN));
     }
 
-    private void copyText(String title, String value) {
+    void copyText(String title, String value) {
         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                 android.content.ClipData.newPlainText(title,value));
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(this,"已复制"+title,Toast.LENGTH_SHORT).show();

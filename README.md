@@ -1,10 +1,10 @@
-# AJA 启程助手 · Android 1.0.5
+# AJA 启程助手 · Android 1.0.6
 
-**[下载 AJA-1.0.5.apk](https://github.com/yangyh02/AJA-Android/releases/download/v1.0.5/AJA-1.0.5.apk)**　·　[更新说明与校验文件](https://github.com/yangyh02/AJA-Android/releases/tag/v1.0.5)　·　[手机启动教程](docs/启动教程.md)　·　[问题反馈](https://github.com/yangyh02/AJA-Android/issues)　·　[Windows 版](https://github.com/yangyh02/afk-journey-merlin-auto)
+**[下载 AJA-1.0.6.apk](https://github.com/yangyh02/AJA-Android/releases/download/v1.0.6/AJA-1.0.6.apk)**　·　[夸克网盘备用下载](https://pan.quark.cn/s/3e3d301ded61?pwd=idYj)（提取码 `idYj`）　·　[更新说明与校验文件](https://github.com/yangyh02/AJA-Android/releases/tag/v1.0.6)　·　[手机启动教程](docs/启动教程.md)　·　[问题反馈](https://github.com/yangyh02/AJA-Android/issues)　·　[Windows 版](https://github.com/yangyh02/afk-journey-merlin-auto)
 
 AJA 是《剑与远征：启程》的非官方任务助手。只需安装完整 APK，首装已包含任务、模板和识别模型。使用中文竖屏，推荐 Android 11 及以上的 64 位手机。游戏更新后识别可能暂时失效。
 
-**从 1.0.4 升级**　停止清单，在「软件设置 → 更新管理」点「检查更新」。下载和校验完成后，按系统提示确认安装。也可以直接下载上方 APK 覆盖安装。
+**从 1.0.4 或 1.0.5 升级**　停止清单，在「软件设置 → 更新管理」点「检查更新」。下载和校验完成后，按系统提示确认安装。也可以直接下载上方 APK 覆盖安装。
 
 **从 1.0.0 至 1.0.3 升级**　先停止清单，手动下载上方 APK，直接覆盖安装，无需卸载。请检查已保存的周常选择，移除翻翻乐。
 
@@ -48,6 +48,7 @@ AJA 是《剑与远征：启程》的非官方任务助手。只需安装完整 
 先停止清单，再点「软件设置 → 更新管理 → 检查更新」。AJA 只在你点这个按钮时检查并自动下载可用更新。启动应用、切换页面和执行任务时都不会主动检查。
 
 - **应用更新**会从 GitHub 下载新版 APK，核对摘要、包名、版本和签名。通过后点「安装」，按系统提示确认。首次使用应用内安装时，系统可能要求允许 AJA 安装应用。下载失败可重试或选择「手动下载」。
+- **GitHub 连接失败时**，AJA 无法确认是否有新版。点「打开夸克网盘」或「复制分享链接」，在「启程助手」文件夹中对比 APK 文件名和当前版本号。网盘由作者手动更新，可能稍晚同步。请选择版本号更高的正式版，跳过文件名含 `test` 的测试包。
 - **任务和识别资源**下载后会在 AJA 回到前台且空闲时校验并自检。未通过的组件沿用原版本。离线仍可运行已安装的任务。
 
 点右上角「赞助」可保存赞助码，也可以选「保存并打开微信」，再到微信「扫一扫 → 相册」选择刚保存的图片。

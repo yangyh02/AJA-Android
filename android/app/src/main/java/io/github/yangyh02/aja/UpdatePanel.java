@@ -11,8 +11,11 @@ import java.util.concurrent.*;
 
 /** Network work never holds the game lock. Only commit verified releases while idle. */
 final class UpdatePanel {
+    // The share opens in the user's browser or Quark. Never use it as a trusted APK feed.
+    private static final String QUARK_CODE = "idYj";
+    private static final String QUARK_FOLDER = "https://pan.quark.cn/s/3e3d301ded61?pwd=" + QUARK_CODE;
     private final MainActivity ui;
-    private final TextView message, versions;
+    private final TextView message, versions, manualHint;
     private final Button check, apk, install;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private boolean checking;
@@ -25,7 +28,7 @@ final class UpdatePanel {
     UpdatePanel(MainActivity ui, LinearLayout box, TextView versions) {
         this.ui = ui;
         this.versions = versions;
-        message = ui.text(box, "点「检查更新」后才会联网并下载新版本。任务和资源在空闲时生效，应用安装需你确认。", 14, MainActivity.MUTED, false);
+        message = ui.text(box, "点「检查更新」从 GitHub 检查并下载新版。任务和资源在空闲时生效，应用安装需你确认。", 14, MainActivity.MUTED, false);
         LinearLayout row = new LinearLayout(ui);
         box.addView(row);
         check = ui.button(row, "检查更新", v -> checkVersions());
@@ -35,6 +38,18 @@ final class UpdatePanel {
         box.addView(components);
         install = ui.button(components, "安装新版", v -> installApk());
         install.setVisibility(View.GONE);
+
+        manualHint = ui.text(box, quarkHint(null), 14, MainActivity.MUTED, false);
+        LinearLayout fallback = new LinearLayout(ui);
+        box.addView(fallback);
+        ui.button(fallback, "打开夸克网盘", v -> openPage(QUARK_FOLDER));
+        ui.button(fallback, "复制分享链接", v -> ui.copyText("夸克分享链接", QUARK_FOLDER));
+    }
+
+    private static String quarkHint(GithubUpdates.AppRelease release) {
+        String file = release == null ? "版本号更高的正式版 APK" : "AJA-" + release.version + ".apk";
+        return "夸克备用下载 · 提取码 " + QUARK_CODE + "\n在「启程助手」中手动选择" + file
+                + "。网盘可能稍后更新。";
     }
 
     private void chooseDownload() {
@@ -54,7 +69,11 @@ final class UpdatePanel {
 
     private void openPage(String page) {
         try { ui.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page))); }
-        catch (ActivityNotFoundException e) {
+        catch (ActivityNotFoundException | SecurityException e) {
+            if (QUARK_FOLDER.equals(page)) {
+                manualHint.setText("无法打开夸克网盘，请复制分享链接到浏览器。提取码 " + QUARK_CODE);
+                return;
+            }
             message.setText("请在浏览器打开 " + page);
             message.setTextIsSelectable(true);
         }
@@ -75,6 +94,7 @@ final class UpdatePanel {
 
     private void showRelease(GithubUpdates.AppRelease release) {
         available = release;
+        manualHint.setText(quarkHint(release));
         apk.setText(release == null ? "查看正式版" : "手动下载");
         apk.setVisibility(View.VISIBLE);
     }
@@ -97,6 +117,7 @@ final class UpdatePanel {
     private void checkVersions() {
         if (closed || checking || !ui.updateIdle()) return;
         checking = true;
+        manualHint.setText(quarkHint(null));
         installer = null;
         install.setVisibility(View.GONE);
         apk.setVisibility(View.GONE);
@@ -112,7 +133,7 @@ final class UpdatePanel {
                 ui.runOnUiThread(() -> {
                     if (closed) return;
                     showRelease(null);
-                    finish("检查失败，仍可使用当前版本或手动查看正式版。");
+                    finish("暂时无法连接 GitHub，可使用下方夸克网盘手动查看版本。");
                 });
                 return;
             }
@@ -160,7 +181,7 @@ final class UpdatePanel {
             });
             return name + " 已下载并通过校验，请点安装按钮确认。";
         } catch (Exception | LinkageError | OutOfMemoryError e) {
-            return name + " 下载或校验失败，可重新检查或手动下载。";
+            return name + " 下载或校验失败，可重试或从夸克网盘手动下载。";
         }
     }
 
