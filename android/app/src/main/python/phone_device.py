@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1] / "dataset"
 ADB = Path("android")
 RECHECK_MS = 2100  # Leave room for dispatch before Java's 2500 ms hard stop.
 RECHECK_LIMIT = 4
+DISMISS_ACTIONS = {"通用关闭提示", "点击空白处关闭", "点击空白关闭", "点击屏幕退出"}
 
 
 def sample_ms(scene, dismiss, misses):
@@ -41,6 +42,41 @@ def for_task(control, adb, serial):
     return control.device
 
 
+def _dismiss_label(label):
+    # Daily and recovery use the control name, push wraps it in the action.
+    action = label.partition(" · ")[2].split(" ", 1)[0]
+    return action in DISMISS_ACTIONS or (
+        action.startswith("退出（") and action.endswith("）") and action[3:-1] in DISMISS_ACTIONS
+    )
+
+
+def _same_dismiss(before, after):
+    """Check the previously recognized text at exactly its original location."""
+    h, w = before.shape[:2]
+    if w < 80 or h < 12:
+        return False
+    # Ignore the animated ornaments. Removing the local background and
+    # normalizing each third preserves strokes as the hint pulses in opacity.
+    cx, cy = w//2, h//2
+    dx, dy = min(cx, 78), min(cy, 13)
+    def strokes(image):
+        gray = cv2.cvtColor(image[cy-dy:cy+dy, cx-dx:cx+dx], cv2.COLOR_BGR2GRAY)
+        gray = gray.astype(np.float32)
+        return np.array_split(gray - cv2.GaussianBlur(gray, (9, 9), 2), 3, axis=1)
+
+    for a, b in zip(strokes(before), strokes(after)):
+        if min(a.std(), b.std()) < 4 or cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0] < .93:
+            return False
+    return True
+
+
+def _same_page(diff):
+    if max(cv2.mean(diff)[:3]) > 3:
+        return False
+    stable = cv2.inRange(diff, (0, 0, 0), (20, 20, 20))
+    return cv2.countNonZero(stable) >= .98 * stable.size
+
+
 def _same_target(before, after, box, label):
     """Only an unchanged control on a stable screen can reuse the decision.
 
@@ -56,6 +92,9 @@ def _same_target(before, after, box, label):
     height, width = diff.shape[:2]
     if w <= 0 or h <= 0 or x < 0 or y < 0 or x+w > width or y+h > height:
         return False
+    if _dismiss_label(label):
+        area = np.s_[y:y+h, x:x+w]
+        return _same_page(diff) and _same_dismiss(before[area], after[area])
     region = np.s_[max(0, y-10):y+h+10, max(0, x-10):x+w+10]
     if cv2.norm(diff[region], cv2.NORM_INF) > 12:
         return False
@@ -77,12 +116,9 @@ def _same_target(before, after, box, label):
             if cv2.norm(diff[area], cv2.NORM_INF) > 20 or cv2.meanStdDev(after[area])[1].max() < 8:
                 return False
         return (diff.max(axis=2) > 20).mean() <= .05
-    if action not in {"退出", "返回", "通用返回", "点击空白处关闭", "点击屏幕退出"}:
+    if action not in {"退出", "返回", "通用返回"}:
         return cv2.norm(diff, cv2.NORM_INF) <= 12
-    if max(cv2.mean(diff)[:3]) > 3:
-        return False
-    stable = cv2.inRange(diff, (0, 0, 0), (20, 20, 20))
-    return cv2.countNonZero(stable) >= .98 * width * height
+    return _same_page(diff)
 
 
 class AdbDevice:
@@ -204,7 +240,7 @@ class AdbDevice:
         free_tap = label.startswith("挂机关卡 · 免费快速挂机")
         flip_tap = label.startswith("任务-翻翻乐 · 翻牌")
         edge_tap = EDGE_HINT in label
-        if age >= RECHECK_MS or free_tap or flip_tap or edge_tap:
+        if age >= RECHECK_MS or free_tap or flip_tap or edge_tap or _dismiss_label(label):
             before = reference()
             if before is None:
                 return self._skip(label, "原画面已释放")

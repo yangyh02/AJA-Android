@@ -16,6 +16,7 @@ from recognition import (
     AUTO_DIALOG,
     AUTO_LABEL,
     BACK_HINT,
+    DISMISS,
     HOSTED,
     HOST_DIALOG,
     HUNT,
@@ -232,7 +233,8 @@ class Navigator:
     def retry_note(self, obs, action):
         if self.edges and obs.dismiss_hint and obs.dismiss_hint.name == EDGE_HINT:
             x, y, w, h = obs.dismiss_hint.box
-            return f" · 第 {len(self.edges.tried)+1}/{MAX_TRIES} 处 ({x+w//2}, {y+h//2})"
+            area = "边角空白 · " if getattr(self.edges, "corner", False) else ""
+            return f" · {area}第 {len(self.edges.tried)+1}/{MAX_TRIES} 处 ({x+w//2}, {y+h//2})"
         if not obs.dismiss_hint and self.retry_key and self.retry_key[0] == obs.scene:
             if self.retry_key[1] != action:
                 return f" · 原动作{self.retry_key[1]}未生效，已重新规划"
@@ -547,13 +549,20 @@ class TransitionGuard:
         back = hit and hit.name == BACK_HINT
         if back or (hit and hit.name == EDGE_HINT):
             reward_chain = False
-        if not hit or self.attempts >= (12 if reward_chain else 3):
+        limit = MAX_TRIES if hit and hit.name == EDGE_HINT else (12 if reward_chain else 3)
+        if not hit or self.attempts >= limit:
             return None
         self.clear_frames = 0
         if self.dismissed and not reward_chain and now < self.retry_after:
             self.last_box = None
             return None
         stable = same_box(self.last_box, hit.box) and self.last_hint == hit.name
+        if self.last_box and self.last_hint == hit.name == DISMISS:
+            # Bright and dim phases can match either the decorated strip
+            # or just its letters. Both must point at the same phrase.
+            x, y, w, h = hit.box
+            a, b, u, v = self.last_box
+            stable = abs(x + w//2 - a - u//2) <= 7 and abs(y + h//2 - b - v//2) <= 5
         self.last_hint = hit.name
         self.last_box = hit.box
         if back:

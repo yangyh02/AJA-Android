@@ -52,6 +52,58 @@ class FreshTest(unittest.TestCase):
     def tap(self):
         return self.dev.tap(self.box, label="好友列表 · 退出")
 
+    def draw_dismiss(self, age=2700):
+        self.image[:] = (54, 34, 25)
+        self.image[480:1190, 55:665] = (210, 230, 240)
+        box = (230, 1170, 260, 40)
+        self.caption = self.image[1330:1370, 230:490]
+        cv2.putText(self.caption, "TAP TO EXIT", (53, 28), cv2.FONT_HERSHEY_SIMPLEX,
+                    .83, (114, 110, 107), 2, cv2.LINE_AA)
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.bridge.frameAge.side_effect = [age, 15]
+        return box
+
+    def test_dismiss_pulsing_text_and_particles(self):
+        for label, box in (
+            ("未知弹窗 · 通用关闭提示", (282, 1179, 156, 22)),
+            ("未知弹窗 · 退出（通用关闭提示）  连续失败 2", (222, 1168, 276, 45)),
+            ("未知页面 · 通用关闭提示 · 异常恢复", (230, 1170, 260, 40)),
+        ):
+            self.draw_dismiss()
+            self.image[340:360, 501:520] = 255
+            self.caption[:, 1:15] = 155
+            self.caption[:, 45:-45] = cv2.convertScaleAbs(self.caption[:, 45:-45], alpha=1.7)
+            self.bridge.refreshFrame.return_value = encode(self.image)
+            self.assertTrue(self.dev.tap(box, label=label))
+        self.assertEqual(self.bridge.refreshFrame.call_count, 3)
+        self.assertEqual(self.bridge.gesture.call_count, 3)
+
+    def test_dismiss_rejects_missing_changed_or_moved_text_even_on_fast_frames(self):
+        for mode in ("gone", "changed", "moved"):
+            box = self.draw_dismiss(25)
+            if mode == "gone":
+                self.caption[:] = (54, 34, 25)
+            elif mode == "changed":
+                self.caption[:, 90:116] = (54, 34, 25)
+            else:
+                self.caption[:] = np.roll(self.caption, 4, axis=0)
+            self.bridge.refreshFrame.return_value = encode(self.image)
+            self.assertFalse(self.dev.tap(box, label="未知弹窗 · 通用关闭提示"))
+        self.assertEqual(self.bridge.refreshFrame.call_count, 3)
+        self.bridge.gesture.assert_not_called()
+
+    def test_dismiss_does_not_transfer_to_another_scene_or_action(self):
+        box = self.draw_dismiss()
+        self.image[490:890, 92:590] = 53
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.assertFalse(self.dev.tap(box, label="未知弹窗 · 退出（通用关闭提示）  连续失败 2"))
+        box = self.draw_dismiss()
+        self.image[245:253, 70:90] = 215
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.assertFalse(self.dev.tap(box, label="购票 · 确认 · 通用关闭提示"))
+        self.bridge.gesture.assert_not_called()
+
     def edge_panel(self):
         self.image[:] = 37
         self.image[400:1240, 20:700] = 225
@@ -67,6 +119,23 @@ class FreshTest(unittest.TestCase):
         self.bridge.refreshFrame.return_value = encode(self.image)
         self.assertTrue(self.dev.tap(box, label="未知弹窗 · " + EDGE_HINT))
         self.bridge.refreshFrame.assert_called_once()
+        self.bridge.gesture.assert_called_once()
+
+    def test_last_resort_corner_rechecked_after_a_control_appears(self):
+        self.image[:] = (42, 28, 22)
+        for x in range(160, 560, 16):
+            self.image[360:1230, x:x+4] = 250
+        self.bridge.frame.return_value = encode(self.image)
+        self.frame = self.dev.read(self.vision)
+        self.bridge.frameAge.side_effect = [5, 10, 5, 10]
+        box = self.dev.edge_recovery.locate(self.frame)
+        self.assertTrue(self.dev.edge_recovery.corner)
+        label = "未知弹窗 · " + EDGE_HINT + " · 边角空白"
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.assertTrue(self.dev.tap(box, label=label))
+        self.image[180:200, 20:40] = 240
+        self.bridge.refreshFrame.return_value = encode(self.image)
+        self.assertFalse(self.dev.tap(box, label=label))
         self.bridge.gesture.assert_called_once()
 
     def test_edge_rejects_vanished_panel_or_new_target(self):

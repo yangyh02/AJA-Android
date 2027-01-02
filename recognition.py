@@ -78,6 +78,7 @@ NO_GENERIC_EXIT = BATTLE_SCENES | {
     LOADING,
 }
 DISMISS = "通用关闭提示"
+DISMISS_TEXT_MIN = 0.80
 BACK_HINT = "通用返回"
 DISMISS_CONTROLS = ("点击空白处关闭", "点击空白关闭", "点击屏幕退出")
 DISMISS_NAMES = {*DISMISS_CONTROLS, DISMISS}
@@ -1104,6 +1105,42 @@ class Recognizer:
             section,
         )
 
+    def _dismiss_text(self, gray, size):
+        """Ignore the ornaments and changing backdrop of a centered, pulsing footer."""
+        if size != (720, 1280):
+            return None
+        best = None
+        for dims, item, template, _ in self.dismiss_templates:
+            if dims != size or item["name"] not in DISMISS_CONTROLS:
+                continue
+            h, w = template.shape
+            if h < 22 or w < 156:
+                continue
+            # The 7-character close prompt occupies about 156 px. Keep
+            # the 6-character variant tighter to omit the side decorations.
+            half = 66 if item["name"] == "点击屏幕退出" else 78
+            letters = template[h//2-11:h//2+11, w//2-half:w//2+half]
+            region = intersect(item["roi"], (185, 640, 350, 640))
+            score, box = match_template(gray, letters, region)
+            if not box or score < DISMISS_TEXT_MIN or (best and score <= best.score):
+                continue
+            sample = crop(gray, box)
+            # Check the beginning, middle and end independently. Neither
+            # matching just "点击" nor a low-contrast flat patch is enough.
+            third = letters.shape[1] // 3
+            for x in range(0, letters.shape[1], third):
+                block = sample[:, x:x+third]
+                if cv2.meanStdDev(block)[1][0, 0] < 5:
+                    break
+                quality = cv2.matchTemplate(
+                    block, letters[:, x:x+third], cv2.TM_CCOEFF_NORMED
+                )[0, 0]
+                if quality < .70:
+                    break
+            else:
+                best = Hit(DISMISS, score, DISMISS_TEXT_MIN, box, ("操作按钮",))
+        return best
+
     def find_dismiss(self, frame, size):
         """Locate the annotated text itself, even if a modal shifts it vertically."""
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -1146,7 +1183,7 @@ class Recognizer:
                 best = Hit(DISMISS, score, threshold, box, ("操作按钮",))
                 if score > 0.9999:
                     break
-        return best
+        return best or self._dismiss_text(gray, size)
 
     def find_back(self, frame, size):
         area = (
